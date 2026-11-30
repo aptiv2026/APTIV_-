@@ -2,8 +2,7 @@
 <html lang="ko">
 <head>
   <meta charset="UTF-8" />
-  <!-- BUILD SYNC-FIX v3: 2026-11-30 (데이터 백업/복원 추가) -->
-  <meta name="build" content="2026-11-30 sync-fix-v3" />
+  <!-- BUILD: 2026-11-30 paste-v4 (승인 게이트) -->
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>케이유엠(유) 법인차량 AI 통합 관리 | APTIV CS Korea</title>
   <script src="https://cdn.tailwindcss.com"></script>
@@ -1306,20 +1305,6 @@
           <button type="button" onclick="copyDeviceLink()" class="flex-1 py-2.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-extrabold">📱 휴대폰 연결 링크 복사</button>
         <button type="button" onclick="cloudDisconnect()" class="py-2.5 px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold">연결 해제</button>
       </div>
-      <div class="pt-2 border-t border-slate-100 space-y-2">
-        <div class="flex flex-wrap gap-2">
-          <button type="button" onclick="forcePush()" class="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold">⬆ 지금 클라우드로 올리기</button>
-          <button type="button" onclick="forcePull()" class="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">⬇ 클라우드에서 받기</button>
-          <button type="button" onclick="cloudDiag()" class="py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-extrabold">🔍 진단</button>
-        </div>
-        <pre id="cloud-diag" class="hidden text-[10px] leading-relaxed font-mono bg-slate-900 text-emerald-300 p-3 rounded-xl whitespace-pre-wrap break-all"></pre>
-        <div class="flex flex-wrap gap-2">
-          <button type="button" onclick="exportData()" class="flex-1 py-2.5 rounded-xl bg-slate-700 hover:bg-slate-800 text-white text-xs font-extrabold">💾 데이터 백업 (파일 저장)</button>
-          <button type="button" onclick="byId('import-file').click()" class="flex-1 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold">📂 백업 파일 복원</button>
-        </div>
-        <input type="file" id="import-file" accept=".json,application/json" class="hidden" onchange="importData(event)" />
-        <p class="text-[10px] text-slate-500 leading-relaxed">차량·배차·운행기록 전체를 JSON 파일로 저장합니다. 새 PC·휴대폰에서 복원하면 그대로 이어집니다. (클라우드 미연결 상태에서도 작동)</p>
-      </div>
       <p id="cloud-msg" class="text-[11px] text-slate-500">연결 정보는 이 브라우저에만 저장되며 외부로 전송되지 않습니다. anon key는 공개 키라 안전합니다(서비스 키 service_role은 절대 사용 금지).</p>
     </div>
   </div>
@@ -1957,93 +1942,38 @@
       return res.status === 204 ? null : res.json();
     }
 
-    function cloudBadgeOk() {
-      const vc = Array.isArray(state.vehicles) ? state.vehicles.length : 0;
-      setCloudStatus('bg-slate-900/85 border-emerald-500 text-emerald-300', '동기화 ON · 차량 ' + vc + '대');
-    }
-
-    function cloudSaveLocal() {
-      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
-    }
-
-    async function cloudPush(force) {
-      if (!cloudOn) return false;
-      if (applyingRemote) return false;
-      const tbl = cloudCfg.table || 'dispatch_state';
+    async function cloudPush() {
+      if (!cloudOn || applyingRemote) return;
       const payload = JSON.stringify(state);
-      if (!force && payload === lastPushHash) return true;
-      const bodyObj = { data: Object.assign({}, state, { __cloudCfg: cloudCfg }), updated_at: new Date().toISOString() };
-      const H = { 'apikey': cloudCfg.key, 'Authorization': 'Bearer ' + cloudCfg.key, 'Content-Type': 'application/json' };
-      // 1차: UPDATE — 실제 반영된 행을 돌려받아 확인 (RLS로 0행이면 아래 INSERT로)
-      const r1 = await fetch(cloudCfg.url + '/rest/v1/' + tbl + '?id=eq.main', {
-        method: 'PATCH',
-        headers: Object.assign({}, H, { 'Prefer': 'return=representation' }),
-        body: JSON.stringify(bodyObj)
+      if (payload === lastPushHash) return;
+      lastPushHash = payload;
+      await cloudApi('/rest/v1/' + (cloudCfg.table || 'dispatch_state') + '?id=eq.main', {
+        method: 'PATCH', body: JSON.stringify({ data: Object.assign({}, state, { __cloudCfg: cloudCfg }), updated_at: new Date().toISOString() })
+      }).catch(async () => {
+        await cloudApi('/rest/v1/' + (cloudCfg.table || 'dispatch_state'), {
+          method: 'POST', body: JSON.stringify([{ id: 'main', data: Object.assign({}, state, { __cloudCfg: cloudCfg }), updated_at: new Date().toISOString() }])
+        });
       });
-      const t1 = await r1.text();
-      if (!r1.ok) throw new Error('업로드 실패 HTTP ' + r1.status + ' ' + t1.slice(0, 100));
-      let rows = [];
-      try { rows = JSON.parse(t1) || []; } catch (e) { rows = []; }
-      if (Array.isArray(rows) && rows.length > 0) {
-        lastPushHash = payload; cloudBadgeOk(); return true;
-      }
-      // 2차: 행이 없거나 UPDATE 권한이 막힌 경우 → INSERT(upsert)
-      const r2 = await fetch(cloudCfg.url + '/rest/v1/' + tbl, {
-        method: 'POST',
-        headers: Object.assign({}, H, { 'Prefer': 'return=representation,resolution=merge-duplicates' }),
-        body: JSON.stringify([Object.assign({ id: 'main' }, bodyObj)])
-      });
-      const t2 = await r2.text();
-      if (!r2.ok) throw new Error('업로드 실패 HTTP ' + r2.status + ' ' + t2.slice(0, 100));
-      let rows2 = [];
-      try { rows2 = JSON.parse(t2) || []; } catch (e) { rows2 = []; }
-      if (!Array.isArray(rows2) || rows2.length === 0) {
-        throw new Error('업로드가 반영되지 않았습니다 — Supabase 테이블 RLS(쓰기) 정책을 확인하세요.');
-      }
-      lastPushHash = payload; cloudBadgeOk(); return true;
     }
 
     async function cloudPull(apply) {
-      if (!cloudOn) return false;
+      if (!cloudOn) return;
       const rows = await cloudApi('/rest/v1/' + (cloudCfg.table || 'dispatch_state') + '?id=eq.main&select=data,updated_at');
       if (rows && rows.length && rows[0].data) {
         const remote = rows[0].data;
         if (apply) applyingRemote = true;
-        try {
-          await mergeRemote(remote);
-        } finally {
-          applyingRemote = false;
-        }
-        if (apply) {
-          cloudSaveLocal();
-          try { renderAll(); } catch (e) {}
-          cloudBadgeOk();
-        }
-        return true;
+        await mergeRemote(remote);
+        if (apply) { applyingRemote = false; renderAll(); }
       }
-      return false;
-    }
-
-    function unionById(localArr, remoteArr) {
-      const map = new Map(), order = [];
-      const add = (x, overwrite) => {
-        if (!x || typeof x !== 'object') return;
-        const k = (x.id != null && x.id !== '') ? String(x.id) : ('noid_' + JSON.stringify(x).length + '_' + order.length);
-        if (!map.has(k)) order.push(k);
-        if (!map.has(k) || overwrite) map.set(k, x);
-      };
-      (Array.isArray(localArr) ? localArr : []).forEach(x => add(x, false));
-      (Array.isArray(remoteArr) ? remoteArr : []).forEach(x => add(x, true));
-      return order.map(k => map.get(k));
     }
 
     async function mergeRemote(remote) {
-      // ID 기준 합집합 병합: 어느 기기의 기록도 사라지지 않음 (같은 ID는 클라우드 값 우선)
+      // 간단한 최신-우선 병합: 배열형 필드는 길이가 긴 쪽(더 많은 기록) 우선, 설정값은 원격 우선
       ['dispatches', 'trips', 'fuels', 'vehicles', 'sites', 'managers'].forEach(k => {
-        if (Array.isArray(remote[k]) && remote[k].length) state[k] = unionById(state[k], remote[k]);
+        if (Array.isArray(remote[k]) && (!Array.isArray(state[k]) || remote[k].length >= state[k].length)) state[k] = remote[k];
       });
       if (remote.adminPassword) state.adminPassword = remote.adminPassword;
-      // selectedSiteId는 '이 기기의 화면 필터'이므로 클라우드 값으로 덮어쓰지 않는다.
+      if (typeof remote.selectedSiteId === 'string') state.selectedSiteId = remote.selectedSiteId;
       // 설정 자동 갱신: 같은 프로젝트(URL 동일)의 새 키가 행에 기록돼 있고 실제로 작동하면 채택
       const rc = remote.__cloudCfg;
       if (rc && rc.url && rc.key && cloudCfg && rc.url === cloudCfg.url) {
@@ -2075,8 +2005,16 @@
         cloudOn = true;
         localStorage.setItem(CLOUD_KEY, JSON.stringify(cloudCfg));
         cfgHistAdd(cloudCfg);
+        setCloudStatus('bg-slate-900/85 border-emerald-500 text-emerald-300', '클라우드 동기화 ON');
+        showToast('클라우드 동기화가 연결되었습니다. 모든 기기에서 같은 대장을 사용합니다.', 'success');
         closeModal('cloud-modal');
-        await applyConnected();
+        await cloudPull(true);
+        await cloudPush();
+        if (cloudTimer) clearInterval(cloudTimer);
+        cloudTimer = setInterval(async () => {
+          try { await cloudPull(true); }
+          catch (e2) { cloudOn = false; if (cloudTimer) clearInterval(cloudTimer); cloudTimer = null; autoReconnect(); }
+        }, 7000);
       } catch (e) {
         setCloudStatus('bg-slate-900/85 border-rose-500 text-rose-300', '연결 실패');
         showToast('연결 실패: ' + e.message + ' — SQL 실행과 URL/key를 확인해 주세요.', 'error');
@@ -2096,11 +2034,7 @@
     const _origSaveState = saveState;
     saveState = function() {
       _origSaveState();
-      if (cloudOn) {
-        cloudPush().catch((e) => {
-          setCloudStatus('bg-slate-900/85 border-rose-500 text-rose-300', '업로드 실패 · ' + String(e.message || e).slice(0, 32));
-        });
-      }
+      if (cloudOn) cloudPush().catch(() => {});
     };
 
     // 자동 재연결 (새로고침·재접속 시 조용히 복구 — 모달·토스트 없음)
@@ -2122,21 +2056,12 @@
     async function applyConnected() {
       cloudOn = true;
       cfgHistAdd(cloudCfg);
-      setCloudStatus('bg-slate-900/85 border-amber-500 text-amber-300', '동기화 확인 중...');
-      let err = '';
-      try { await cloudPull(true); } catch (e) { err = e.message || String(e); }
-      try { await cloudPush(true); } catch (e) { err = e.message || String(e); }
-      if (err) {
-        cloudOn = false;
-        setCloudStatus('bg-slate-900/85 border-rose-500 text-rose-300', '동기화 오류 · ' + String(err).slice(0, 34));
-        showToast('클라우드 오류: ' + err, 'error');
-        setTimeout(autoReconnect, 15000);
-        return;
-      }
-      cloudBadgeOk();
+      setCloudStatus('bg-slate-900/85 border-emerald-500 text-emerald-300', '클라우드 동기화 ON');
+      await cloudPull(true).catch(() => {});
+      await cloudPush().catch(() => {});
       if (cloudTimer) clearInterval(cloudTimer);
       cloudTimer = setInterval(async () => {
-        try { await cloudPull(true); await cloudPush(false); }
+        try { await cloudPull(true); }
         catch (e) { cloudOn = false; if (cloudTimer) clearInterval(cloudTimer); cloudTimer = null; autoReconnect(); }
       }, 7000);
     }
@@ -2158,105 +2083,6 @@
       setCloudStatus('bg-slate-900/85 border-amber-500 text-amber-300', '재연결 시도 중... (키 교체 시 새 링크로 갱신)');
       setTimeout(autoReconnect, 15000);
     }
-    window.forcePush = async function () {
-      try {
-        if (!cloudCfg.url || !cloudCfg.key) { showToast('먼저 클라우드 연결을 완료해 주세요.', 'warning'); return; }
-        cloudOn = true;
-        lastPushHash = '';
-        await cloudPush(true);
-        showToast('클라우드 업로드 완료 · 차량 ' + state.vehicles.length + '대', 'success');
-      } catch (e) { showToast('업로드 실패: ' + e.message, 'error'); cloudDiag(); }
-    };
-
-    window.forcePull = async function () {
-      try {
-        if (!cloudCfg.url || !cloudCfg.key) { showToast('먼저 클라우드 연결을 완료해 주세요.', 'warning'); return; }
-        cloudOn = true;
-        await cloudPull(true);
-        saveState();                       // 병합 결과를 기기에 저장
-        await cloudPush(true).catch(() => {});
-        renderAll();
-        showToast('클라우드에서 받았습니다 · 차량 ' + state.vehicles.length + '대', 'success');
-      } catch (e) { showToast('받기 실패: ' + e.message, 'error'); cloudDiag(); }
-    };
-
-    window.exportData = function () {
-      try {
-        const d = new Date();
-        const pad = x => String(x).padStart(2, '0');
-        const name = 'aptiv_backup_' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '_' + pad(d.getHours()) + pad(d.getMinutes()) + '.json';
-        const payload = { __aptivBackup: 1, exportedAt: new Date().toISOString(), state: state };
-        const blob = new Blob([JSON.stringify(payload, null, 1)], { type: 'application/json' });
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = name;
-        document.body.appendChild(a);
-        a.click();
-        setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
-        showToast('백업 파일을 저장했습니다: ' + name + ' (차량 ' + state.vehicles.length + '대)', 'success');
-      } catch (e) { showToast('백업 실패: ' + e.message, 'error'); }
-    };
-
-    window.importData = function (ev) {
-      const f = ev && ev.target && ev.target.files && ev.target.files[0];
-      if (!f) return;
-      const rd = new FileReader();
-      rd.onload = async function () {
-        try {
-          const j = JSON.parse(rd.result);
-          const src = (j && j.state) ? j.state : j;
-          if (!src || typeof src !== 'object') throw new Error('백업 파일 형식이 아닙니다.');
-          const before = state.vehicles.length;
-          ['dispatches', 'trips', 'fuels', 'vehicles', 'sites', 'managers'].forEach(k => {
-            if (Array.isArray(src[k]) && src[k].length) state[k] = unionById(state[k], src[k]);
-          });
-          if (src.adminPassword) state.adminPassword = src.adminPassword;
-          saveState();
-          try { renderAll(); } catch (e) {}
-          if (cloudOn) await cloudPush(true).catch(() => {});
-          showToast('복원 완료 · 차량 ' + before + '대 → ' + state.vehicles.length + '대', 'success');
-        } catch (e) { showToast('복원 실패: ' + e.message, 'error'); }
-        if (ev && ev.target) ev.target.value = '';
-      };
-      rd.readAsText(f, 'utf-8');
-    };
-
-    window.cloudDiag = async function () {
-      const box = byId('cloud-diag');
-      if (!box) return;
-      box.classList.remove('hidden');
-      box.textContent = '진단 중...';
-      const L = [];
-      const tbl = cloudCfg.table || 'dispatch_state';
-      const H = { 'apikey': cloudCfg.key, 'Authorization': 'Bearer ' + cloudCfg.key };
-      L.push('URL   : ' + (cloudCfg.url || '(없음)'));
-      L.push('TABLE : ' + tbl);
-      L.push('기기  : 차량 ' + state.vehicles.length + '대 / 배차 ' + state.dispatches.length + '건');
-      try {
-        const r = await fetch(cloudCfg.url + '/rest/v1/' + tbl + '?id=eq.main&select=data,updated_at', { headers: H });
-        L.push('읽기  : HTTP ' + r.status);
-        const j = await r.json();
-        if (Array.isArray(j) && j[0] && j[0].data) {
-          const d = j[0].data;
-          L.push('클라우드: 차량 ' + (Array.isArray(d.vehicles) ? d.vehicles.length : 0) + '대 / 배차 ' + (Array.isArray(d.dispatches) ? d.dispatches.length : 0) + '건');
-          L.push('갱신  : ' + j[0].updated_at);
-        } else { L.push('클라우드: 행 없음'); }
-      } catch (e) { L.push('읽기 오류: ' + e.message); }
-      try {
-        const r2 = await fetch(cloudCfg.url + '/rest/v1/' + tbl + '?id=eq.main', {
-          method: 'PATCH',
-          headers: Object.assign({}, H, { 'Content-Type': 'application/json', 'Prefer': 'return=representation' }),
-          body: JSON.stringify({ updated_at: new Date().toISOString() })
-        });
-        const t = await r2.text();
-        if (!r2.ok) L.push('쓰기  : HTTP ' + r2.status + ' → ' + t.slice(0, 60));
-        else if (t === '[]' || t === '') L.push('쓰기  : HTTP ' + r2.status + ' → 반영 0행 (쓰기 권한/RLS 문제)');
-        else L.push('쓰기  : HTTP ' + r2.status + ' → OK');
-      } catch (e) { L.push('쓰기 오류: ' + e.message); }
-      L.push('판정  : 위 "기기"와 "클라우드"의 차량 대수가 같아야 정상');
-      box.textContent = L.join('\n');
-    };
-
     // URL ?cloud= 파라미터 → 새 기기(휴대폰) 첫 접속 시 설정 자동 저장 후 자동 연결
     (async function importCloudParam(){
       try {
@@ -4354,6 +4180,315 @@
       if (byId('f26-biz-km')) byId('f26-biz-km').textContent = `${fmtNum(sumBusiness)} km`;
       if (byId('f26-ratio')) byId('f26-ratio').textContent = `${ratio}%`;
     }
+
+    /* ===== SYNC-FIX v3 패치 (2026-11-30) ===== */
+    function cloudBadgeOk() {
+      try { setCloudStatus('bg-slate-900/85 border-emerald-500 text-emerald-300', '동기화 ON · 차량 ' + (Array.isArray(state.vehicles) ? state.vehicles.length : 0) + '대'); } catch (e) {}
+    }
+    function cloudSaveLocal() {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+    }
+    function unionById(localArr, remoteArr) {
+      var map = new Map(), order = [];
+      var add = function (x, overwrite) {
+        if (!x || typeof x !== 'object') return;
+        var k = (x.id != null && x.id !== '') ? String(x.id) : ('noid_' + JSON.stringify(x).length + '_' + order.length);
+        if (!map.has(k)) order.push(k);
+        if (!map.has(k) || overwrite) map.set(k, x);
+      };
+      (Array.isArray(localArr) ? localArr : []).forEach(function (x) { add(x, false); });
+      (Array.isArray(remoteArr) ? remoteArr : []).forEach(function (x) { add(x, true); });
+      return order.map(function (k) { return map.get(k); });
+    }
+    async function cloudPush(force) {
+      if (!cloudOn) return false;
+      if (applyingRemote) return false;
+      var tbl = cloudCfg.table || 'dispatch_state';
+      var payload = JSON.stringify(state);
+      if (!force && payload === lastPushHash) return true;
+      var bodyObj = { data: Object.assign({}, state, { __cloudCfg: cloudCfg }), updated_at: new Date().toISOString() };
+      var H = { 'apikey': cloudCfg.key, 'Authorization': 'Bearer ' + cloudCfg.key, 'Content-Type': 'application/json' };
+      var r1 = await fetch(cloudCfg.url + '/rest/v1/' + tbl + '?id=eq.main', {
+        method: 'PATCH',
+        headers: Object.assign({}, H, { 'Prefer': 'return=representation' }),
+        body: JSON.stringify(bodyObj)
+      });
+      var t1 = await r1.text();
+      if (!r1.ok) throw new Error('업로드 실패 HTTP ' + r1.status + ' ' + t1.slice(0, 80));
+      var rows = [];
+      try { rows = JSON.parse(t1) || []; } catch (e) { rows = []; }
+      if (Array.isArray(rows) && rows.length > 0) { lastPushHash = payload; cloudBadgeOk(); return true; }
+      var r2 = await fetch(cloudCfg.url + '/rest/v1/' + tbl, {
+        method: 'POST',
+        headers: Object.assign({}, H, { 'Prefer': 'return=representation,resolution=merge-duplicates' }),
+        body: JSON.stringify([Object.assign({ id: 'main' }, bodyObj)])
+      });
+      var t2 = await r2.text();
+      if (!r2.ok) throw new Error('업로드 실패 HTTP ' + r2.status + ' ' + t2.slice(0, 80));
+      var rows2 = [];
+      try { rows2 = JSON.parse(t2) || []; } catch (e) { rows2 = []; }
+      if (!Array.isArray(rows2) || rows2.length === 0) throw new Error('업로드가 반영되지 않았습니다 — Supabase 쓰기(RLS) 정책 확인 필요');
+      lastPushHash = payload; cloudBadgeOk(); return true;
+    }
+    async function cloudPull(apply) {
+      if (!cloudOn) return false;
+      var rows = await cloudApi('/rest/v1/' + (cloudCfg.table || 'dispatch_state') + '?id=eq.main&select=data,updated_at');
+      if (rows && rows.length && rows[0].data) {
+        if (apply) applyingRemote = true;
+        try { await mergeRemote(rows[0].data); } finally { applyingRemote = false; }
+        if (apply) { cloudSaveLocal(); try { renderAll(); } catch (e) {} cloudBadgeOk(); }
+        return true;
+      }
+      return false;
+    }
+    async function mergeRemote(remote) {
+      ['dispatches', 'trips', 'fuels', 'vehicles', 'sites', 'managers'].forEach(function (k) {
+        if (Array.isArray(remote[k]) && remote[k].length) state[k] = unionById(state[k], remote[k]);
+      });
+      if (remote.adminPassword) state.adminPassword = remote.adminPassword;
+      var rc = remote.__cloudCfg;
+      if (rc && rc.url && rc.key && cloudCfg && rc.url === cloudCfg.url) {
+        var cand = { url: rc.url, key: rc.key, table: rc.table || 'dispatch_state' };
+        if ((cand.key !== cloudCfg.key || cand.table !== (cloudCfg.table || 'dispatch_state')) && await cfgPing(cand)) {
+          cloudCfg = cand;
+          localStorage.setItem(CLOUD_KEY, JSON.stringify(cloudCfg));
+          cfgHistAdd(cloudCfg);
+        }
+      }
+    }
+    async function applyConnected() {
+      cloudOn = true;
+      cfgHistAdd(cloudCfg);
+      setCloudStatus('bg-slate-900/85 border-amber-500 text-amber-300', '동기화 확인 중...');
+      var err = '';
+      try { await cloudPull(true); } catch (e) { err = e.message || String(e); }
+      try { await cloudPush(true); } catch (e) { err = e.message || String(e); }
+      if (err) {
+        cloudOn = false;
+        setCloudStatus('bg-slate-900/85 border-rose-500 text-rose-300', '동기화 오류 · ' + String(err).slice(0, 30));
+        showToast('클라우드 오류: ' + err, 'error');
+        setTimeout(autoReconnect, 15000);
+        return;
+      }
+      cloudBadgeOk();
+      if (cloudTimer) clearInterval(cloudTimer);
+      cloudTimer = setInterval(async function () {
+        try { await cloudPull(true); await cloudPush(false); }
+        catch (e) { cloudOn = false; if (cloudTimer) clearInterval(cloudTimer); cloudTimer = null; autoReconnect(); }
+      }, 7000);
+    }
+    window.forcePush = async function () {
+      try {
+        if (!cloudCfg.url || !cloudCfg.key) { showToast('먼저 클라우드 연결을 완료해 주세요.', 'warning'); return; }
+        cloudOn = true; lastPushHash = ''; await cloudPush(true);
+        showToast('클라우드 업로드 완료 · 차량 ' + state.vehicles.length + '대', 'success');
+      } catch (e) { showToast('업로드 실패: ' + e.message, 'error'); window.cloudDiag(); }
+    };
+    window.forcePull = async function () {
+      try {
+        if (!cloudCfg.url || !cloudCfg.key) { showToast('먼저 클라우드 연결을 완료해 주세요.', 'warning'); return; }
+        cloudOn = true; await cloudPull(true); saveState();
+        await cloudPush(true).catch(function () {});
+        try { renderAll(); } catch (e) {}
+        showToast('클라우드에서 받았습니다 · 차량 ' + state.vehicles.length + '대', 'success');
+      } catch (e) { showToast('받기 실패: ' + e.message, 'error'); window.cloudDiag(); }
+    };
+    window.exportData = function () {
+      try {
+        var d = new Date(), p = function (x) { return String(x).padStart(2, '0'); };
+        var name = 'aptiv_backup_' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '_' + p(d.getHours()) + p(d.getMinutes()) + '.json';
+        var blob = new Blob([JSON.stringify({ __aptivBackup: 1, exportedAt: new Date().toISOString(), state: state }, null, 1)], { type: 'application/json' });
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob); a.download = name;
+        document.body.appendChild(a); a.click();
+        setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+        showToast('백업 저장: ' + name + ' (차량 ' + state.vehicles.length + '대)', 'success');
+      } catch (e) { showToast('백업 실패: ' + e.message, 'error'); }
+    };
+    window.importData = function (ev) {
+      var f = ev && ev.target && ev.target.files && ev.target.files[0];
+      if (!f) return;
+      var rd = new FileReader();
+      rd.onload = async function () {
+        try {
+          var j = JSON.parse(rd.result), src = (j && j.state) ? j.state : j;
+          if (!src || typeof src !== 'object') throw new Error('백업 파일 형식이 아닙니다.');
+          var before = state.vehicles.length;
+          ['dispatches', 'trips', 'fuels', 'vehicles', 'sites', 'managers'].forEach(function (k) {
+            if (Array.isArray(src[k]) && src[k].length) state[k] = unionById(state[k], src[k]);
+          });
+          if (src.adminPassword) state.adminPassword = src.adminPassword;
+          saveState();
+          try { renderAll(); } catch (e) {}
+          if (cloudOn) await cloudPush(true).catch(function () {});
+          showToast('복원 완료 · 차량 ' + before + '대 → ' + state.vehicles.length + '대', 'success');
+        } catch (e) { showToast('복원 실패: ' + e.message, 'error'); }
+        if (ev && ev.target) ev.target.value = '';
+      };
+      rd.readAsText(f, 'utf-8');
+    };
+    window.cloudDiag = async function () {
+      var box = byId('cloud-diag');
+      if (!box) return;
+      box.classList.remove('hidden');
+      box.textContent = '진단 중...';
+      var L = [], tbl = cloudCfg.table || 'dispatch_state';
+      var H = { 'apikey': cloudCfg.key, 'Authorization': 'Bearer ' + cloudCfg.key };
+      L.push('URL   : ' + (cloudCfg.url || '(없음)'));
+      L.push('TABLE : ' + tbl);
+      L.push('이 기기: 차량 ' + state.vehicles.length + '대 / 배차 ' + state.dispatches.length + '건');
+      try {
+        var r = await fetch(cloudCfg.url + '/rest/v1/' + tbl + '?id=eq.main&select=data,updated_at', { headers: H });
+        L.push('읽기  : HTTP ' + r.status);
+        var j = await r.json();
+        if (Array.isArray(j) && j[0] && j[0].data) {
+          var dd = j[0].data;
+          L.push('클라우드: 차량 ' + (Array.isArray(dd.vehicles) ? dd.vehicles.length : 0) + '대 / 배차 ' + (Array.isArray(dd.dispatches) ? dd.dispatches.length : 0) + '건');
+          L.push('갱신시각: ' + j[0].updated_at);
+        } else { L.push('클라우드: 행 없음'); }
+      } catch (e) { L.push('읽기 오류: ' + e.message); }
+      try {
+        var r2 = await fetch(cloudCfg.url + '/rest/v1/' + tbl + '?id=eq.main', {
+          method: 'PATCH',
+          headers: Object.assign({}, H, { 'Content-Type': 'application/json', 'Prefer': 'return=representation' }),
+          body: JSON.stringify({ updated_at: new Date().toISOString() })
+        });
+        var t = await r2.text();
+        if (!r2.ok) L.push('쓰기  : HTTP ' + r2.status + ' → ' + t.slice(0, 60));
+        else if (t === '[]' || t === '') L.push('쓰기  : HTTP ' + r2.status + ' → 반영 0행 (RLS 쓰기 권한 문제)');
+        else L.push('쓰기  : HTTP ' + r2.status + ' → OK');
+      } catch (e) { L.push('쓰기 오류: ' + e.message); }
+      L.push('판정  : "이 기기"와 "클라우드"의 차량 대수가 같아야 정상');
+      box.textContent = L.join('\n');
+    };
+    (function injectSyncUI() {
+      function build() {
+        try {
+          var msg = byId('cloud-msg');
+          if (!msg || byId('sync-fix-panel')) return;
+          var wrap = document.createElement('div');
+          wrap.id = 'sync-fix-panel';
+          wrap.className = 'pt-2 border-t border-slate-100 space-y-2';
+          wrap.innerHTML = '<div class="flex flex-wrap gap-2">'
+            + '<button type="button" onclick="forcePush()" class="flex-1 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-extrabold">⬆ 지금 클라우드로 올리기</button>'
+            + '<button type="button" onclick="forcePull()" class="flex-1 py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-extrabold">⬇ 클라우드에서 받기</button>'
+            + '<button type="button" onclick="cloudDiag()" class="py-2.5 px-3 rounded-xl bg-slate-800 text-white text-xs font-extrabold">🔍 진단</button>'
+            + '</div>'
+            + '<div class="flex flex-wrap gap-2">'
+            + '<button type="button" onclick="exportData()" class="flex-1 py-2.5 rounded-xl bg-slate-700 text-white text-xs font-extrabold">💾 데이터 백업 (파일 저장)</button>'
+            + '<button type="button" onclick="byId(\'import-file\').click()" class="flex-1 py-2.5 rounded-xl bg-amber-600 text-white text-xs font-extrabold">📂 백업 파일 복원</button>'
+            + '</div>'
+            + '<input type="file" id="import-file" accept=".json,application/json" class="hidden" onchange="importData(event)" />'
+            + '<pre id="cloud-diag" class="hidden text-[10px] leading-relaxed font-mono bg-slate-900 text-emerald-300 p-3 rounded-xl whitespace-pre-wrap break-all"></pre>'
+            + '<p class="text-[10px] text-slate-500 leading-relaxed">차량·배차·운행기록 전체를 JSON 파일로 저장합니다. 새 PC·휴대폰에서 복원하면 그대로 이어집니다.</p>'
+            + '<p class="text-[10px] text-emerald-600 font-bold">패치 v3 적용됨 · 2026-11-30</p>';
+          msg.parentNode.insertBefore(wrap, msg);
+        } catch (e) {}
+      }
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', build);
+      else build();
+    })();
+    /* ===== SYNC-FIX v3 끝 ===== */
+
+    /* ===== APPROVAL-GATE v1 (2026-11-30) : 관리자 승인 전 배차불러오기·출발등록 차단 ===== */
+    (function () {
+      const ORIG_AUTOFILL = window.autofillDepartureFromDispatch;
+      const ORIG_SUBMIT = window.submitDepartureLog;
+      const ORIG_RENDER = renderAll;
+
+      function gateList(carId) {
+        return (state.dispatches || []).filter(function (d) {
+          return d.vehicleId === carId && d.returned === 'N' && d.status !== 'rejected' && d.status !== 'returned';
+        });
+      }
+      function gateInfo(carId) {
+        const l = gateList(carId);
+        return {
+          pend: l.find(function (d) { return d.status === 'pending'; }) || null,
+          appr: l.find(function (d) { return d.status === 'approved' || d.status === 'in_use'; }) || null
+        };
+      }
+      function gateBlocked(car) {
+        if (!car) return false;
+        if (state.isAdmin || state.isLeader) return false;
+        const g = gateInfo(car.id);
+        return !!(g.pend && !g.appr);
+      }
+      function fmtDt(s) { return s ? String(s).replace('T', ' ').slice(5, 16) : ''; }
+
+      window.dispatchApprovalGate = function () {
+        try {
+          const car = state.vehicles.find(function (v) { return v.id === state.selectedVehicleId; }) || state.vehicles[0];
+          const panel = byId('qr-departure-panel');
+          if (!car || !panel) return;
+          const g = gateInfo(car.id);
+          let box = byId('qr-approval-gate');
+          if (!box) {
+            box = document.createElement('div');
+            box.id = 'qr-approval-gate';
+            const form = panel.querySelector('form');
+            if (form && form.parentNode === panel) panel.insertBefore(box, form);
+            else panel.insertBefore(box, panel.firstChild);
+          }
+          const blocked = gateBlocked(car);
+          if (g.pend && !g.appr) {
+            const who = g.pend.requester || '신청자';
+            box.className = 'rounded-2xl border-2 p-3.5 text-xs font-bold leading-relaxed ' + (blocked
+              ? 'bg-amber-50 border-amber-400 text-amber-950'
+              : 'bg-sky-50 border-sky-300 text-sky-900');
+            box.innerHTML = '<div class="text-sm font-extrabold mb-1">🔒 승인 대기 중' + (blocked ? '' : ' · 관리자 모드') + '</div>'
+              + '<div><b>' + who + '</b>님의 배차 신청(' + (g.pend.vehicleLabel || '') + ')</div>'
+              + '<div class="mt-1">수령 ' + fmtDt(g.pend.pickup) + ' ~ 반납 ' + fmtDt(g.pend.returnAt) + '</div>'
+              + '<div class="mt-1.5 text-[11px]">' + (blocked
+                ? '관리자(공장 담당자·상위 팀장) 승인 후 <b>배차 불러오기</b>와 <b>출발 전 운행기록</b> 작성이 열립니다.'
+                : '관리자 권한으로 접속 중입니다. [관리자 관제 → 배차 승인]에서 승인하거나 바로 출발 등록할 수 있습니다.') + '</div>';
+            box.classList.remove('hidden');
+          } else if (g.appr) {
+            box.className = 'rounded-2xl border-2 border-emerald-300 bg-emerald-50 p-3 text-[11px] font-bold text-emerald-900';
+            box.innerHTML = '✅ <b>승인 완료</b> · ' + (g.appr.requester || '') + ' · ' + (g.appr.approvedBy || '담당자')
+              + (g.appr.approvedAt ? ' (' + fmtDt(g.appr.approvedAt) + ')' : '') + ' — 배차 불러오기 후 출발 등록하세요.';
+            box.classList.remove('hidden');
+          } else {
+            box.classList.add('hidden');
+            box.innerHTML = '';
+          }
+          const loadBox = byId('qr-load-dispatch-box');
+          if (loadBox && blocked) loadBox.classList.add('hidden');
+        } catch (e) {}
+      };
+
+      window.autofillDepartureFromDispatch = function () {
+        const car = state.vehicles.find(function (v) { return v.id === state.selectedVehicleId; });
+        if (car && gateBlocked(car)) {
+          const g = gateInfo(car.id);
+          showToast('승인 대기 중인 배차입니다. 관리자 승인(' + ((g.pend && g.pend.approvalTrack) || '담당자 승인') + ') 후 불러올 수 있습니다.', 'error');
+          window.dispatchApprovalGate();
+          return;
+        }
+        return ORIG_AUTOFILL.apply(this, arguments);
+      };
+
+      window.submitDepartureLog = function (e) {
+        const car = state.vehicles.find(function (v) { return v.id === state.selectedVehicleId; });
+        if (car && gateBlocked(car)) {
+          if (e) e.preventDefault();
+          const g = gateInfo(car.id);
+          showToast('출발 등록 불가 — ' + ((g.pend && g.pend.requester) || '신청자') + '님의 배차가 아직 승인 대기 중입니다.', 'error');
+          window.dispatchApprovalGate();
+          return;
+        }
+        return ORIG_SUBMIT.apply(this, arguments);
+      };
+
+      renderAll = function () {
+        const r = ORIG_RENDER.apply(this, arguments);
+        try { window.dispatchApprovalGate(); } catch (e) {}
+        return r;
+      };
+      setTimeout(function () { try { window.dispatchApprovalGate(); } catch (e) {} }, 400);
+      console.log('[APPROVAL-GATE v1] 적용됨 — 승인 전 배차불러오기/출발등록 차단');
+    })();
+    /* ===== APPROVAL-GATE v1 끝 ===== */
 
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', bootApp);
