@@ -935,7 +935,7 @@
             </span>
             <button type="button" onclick="safeResetAllData()"
               class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-600 text-xs font-bold transition">
-              <i class="fa-solid fa-rotate-left mr-1"></i>안전 초기화
+              <i class="fa-solid fa-rotate-left mr-1"></i>안전 초기화(기본값 복원)
             </button>
             <button type="button" onclick="logoutAdmin()"
               class="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold transition">
@@ -1706,6 +1706,7 @@
         selectedVehicleId: 'car_196_6184',
         sites: JSON.parse(JSON.stringify(DEFAULT_SITES)),
         vehicles: JSON.parse(JSON.stringify(DEFAULT_VEHICLES)),
+        deletedVehicles: [], deletedSites: [], deletedManagers: [], deletedDispatches: [], deletedTrips: [], deletedFuels: [],
         managers: JSON.parse(JSON.stringify(DEFAULT_MANAGERS)),
         dispatches: generatePreloadedDispatches2026(),
         trips: JSON.parse(JSON.stringify(DEFAULT_TRIPS)),
@@ -2571,6 +2572,7 @@
 
     window.safeResetAllData = function() {
       try {
+        if (!window.confirm('[안전 초기화] 실행 확인\n\n모든 데이터가 처음 기본값으로 되돌아갑니다.\n- 등록/삭제한 차량·사업장·담당자\n- 배차·운행·주유 기록\n\n지금까지 수정한 내용이 모두 사라집니다. 계속하시겠습니까?')) return;
         const keepAdmin = !!state.isAdmin;
         const fresh = buildFreshState();
         fresh.isAdmin = keepAdmin;
@@ -2578,6 +2580,7 @@
         state = fresh;
         saveState();
         renderAll();
+        try { if (typeof cloudOn !== 'undefined' && cloudOn && typeof cloudPush === 'function') { lastPushHash = ''; cloudPush(true); } } catch (e) {}
         showToast('초기 데이터(6개 사업장·차량·2026 배차대장)로 복원되었습니다.', 'info');
       } catch (e) {
         showToast('초기화 중 오류가 발생했습니다.', 'error');
@@ -3036,6 +3039,7 @@
       const car = state.vehicles.find(v => v.id === state.selectedVehicleId);
       if (!car || !car.activeTripId) return;
       const tripId = car.activeTripId;
+      markDeleted('trips', tripId);
       state.trips = state.trips.filter(t => t.id !== tripId);
       car.status = 'available';
       car.activeTripId = null;
@@ -3111,6 +3115,7 @@
 
     window.adminDeleteDispatch = function(dispId) {
       if (!state.isAdmin) return;
+      markDeleted('dispatches', dispId);
       state.dispatches = state.dispatches.filter(d => d.id !== dispId);
       saveState();
       showToast('배차 내역이 삭제되었습니다.', 'info');
@@ -3195,6 +3200,7 @@
       const car = state.vehicles.find(v => v.id === carId);
       if (!car) return;
 
+      markDeleted('vehicles', carId);
       state.vehicles = state.vehicles.filter(v => v.id !== carId);
       if (state.selectedVehicleId === carId) {
         state.selectedVehicleId = state.vehicles[0] ? state.vehicles[0].id : '';
@@ -3272,6 +3278,7 @@
         return;
       }
       const site = state.sites.find(s => s.id === siteId);
+      markDeleted('sites', siteId);
       state.sites = state.sites.filter(s => s.id !== siteId);
       if (state.selectedSiteId === siteId) state.selectedSiteId = 'ALL';
       saveState();
@@ -3338,6 +3345,7 @@
         showToast('최소 1명의 담당자가 필요합니다.', 'warning');
         return;
       }
+      markDeleted('managers', mgrId);
       state.managers = state.managers.filter(m => m.id !== mgrId);
       saveState();
       showToast('담당자가 삭제되었습니다.', 'info');
@@ -3364,6 +3372,7 @@
           car.activeTripId = null;
         }
       }
+      markDeleted('trips', tripId);
       state.trips = state.trips.filter(t => t.id !== tripId);
       saveState();
       showToast('운행 기록이 삭제되었습니다.', 'info');
@@ -3372,6 +3381,7 @@
 
     window.deleteFuelRecord = function(fuelId) {
       if (!state.isAdmin) return;
+      markDeleted('fuels', fuelId);
       state.fuels = state.fuels.filter(f => f.id !== fuelId);
       saveState();
       showToast('주유/정비 기록이 삭제되었습니다.', 'info');
@@ -4163,6 +4173,14 @@
     function cloudSaveLocal() {
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
     }
+    function markDeleted(coll, id) {
+      try {
+        var key = 'deleted' + coll.charAt(0).toUpperCase() + coll.slice(1);
+        id = String(id);
+        if (!Array.isArray(state[key])) state[key] = [];
+        if (state[key].indexOf(id) < 0) state[key].push(id);
+      } catch (e) {}
+    }
     function unionById(localArr, remoteArr) {
       var map = new Map(), order = [];
       var add = function (x, overwrite) {
@@ -4218,7 +4236,17 @@
     }
     async function mergeRemote(remote) {
       ['dispatches', 'trips', 'fuels', 'vehicles', 'sites', 'managers'].forEach(function (k) {
-        if (Array.isArray(remote[k]) && remote[k].length) state[k] = unionById(state[k], remote[k]);
+        var dkey = 'deleted' + k.charAt(0).toUpperCase() + k.slice(1);
+        var tomb = (Array.isArray(state[dkey]) ? state[dkey] : []).map(String);
+        if (Array.isArray(remote[dkey])) tomb = Array.from(new Set(tomb.concat(remote[dkey].map(String))));
+        if (tomb.length) state[dkey] = tomb;
+        var isDel = {};
+        tomb.forEach(function (x) { isDel[x] = true; });
+        if (Array.isArray(state[k])) state[k] = state[k].filter(function (x) { return x && !isDel[String(x.id)]; });
+        if (Array.isArray(remote[k]) && remote[k].length) {
+          var rk = remote[k].filter(function (x) { return x && !isDel[String(x.id)]; });
+          state[k] = unionById(state[k], rk);
+        }
       });
       if (remote.adminPassword) state.adminPassword = remote.adminPassword;
       var rc = remote.__cloudCfg;
@@ -4803,6 +4831,7 @@
       bootApp();
     }
   </script>
+<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>
 <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>
 <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>
 <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>
