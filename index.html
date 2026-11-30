@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
   <meta charset="UTF-8" />
-  <!-- BUILD: 2026-11-30 paste-v4 (승인 게이트) -->
+  <!-- BUILD: 2026-11-30 v10 (게이트 관리자 로그인) -->
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>케이유엠(유) 법인차량 AI 통합 관리 | APTIV CS Korea</title>
   <script src="https://cdn.tailwindcss.com"></script>
@@ -91,6 +91,55 @@
   </style>
 </head>
 <body class="min-h-screen flex flex-col">
+<div id="user-gate" class="fixed inset-0 z-[9999] hidden bg-slate-900/95 backdrop-blur-sm flex items-center justify-center p-4">
+  <div class="w-full max-w-sm bg-white rounded-3xl shadow-2xl p-6 space-y-4">
+    <div class="text-center space-y-1">
+      <div class="text-lg font-extrabold tracking-widest text-aptiv-navy">• A P T I V •</div>
+      <div class="text-[11px] font-bold text-slate-500">법인차량 배차 · 운행일지 시스템</div>
+    </div>
+    <div class="border-t border-slate-100 pt-3 space-y-3">
+      <p class="text-xs font-bold text-slate-700">성명과 사번을 입력하고 입장하세요.</p>
+      <div>
+        <label class="block text-[11px] font-extrabold text-slate-600 mb-1">성명 <span class="text-rose-500">*</span></label>
+        <input id="gate-name" type="text" autocomplete="name" placeholder="예: 홍길동"
+          class="w-full px-3.5 py-2.5 text-sm font-bold rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:border-aptiv-navy" />
+      </div>
+      <div>
+        <label class="block text-[11px] font-extrabold text-slate-600 mb-1">사번 <span class="text-rose-500">*</span></label>
+        <input id="gate-empno" type="text" inputmode="numeric" autocomplete="off" placeholder="예: 1234567"
+          class="w-full px-3.5 py-2.5 text-sm font-bold rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:border-aptiv-navy" />
+      </div>
+      <div>
+        <label class="block text-[11px] font-extrabold text-slate-600 mb-1">소속 사업장</label>
+        <select id="gate-site"
+          class="w-full px-3 py-2.5 text-sm font-bold rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:border-aptiv-navy"></select>
+      </div>
+      <p id="gate-err" class="hidden text-[11px] font-bold text-rose-600"></p>
+      <button type="button" onclick="submitUserGate()"
+        class="w-full py-3 rounded-xl bg-aptiv-navy hover:bg-slate-800 text-white text-sm font-extrabold transition">입장하기</button>
+      <div class="border-t border-slate-100 pt-2.5 text-center">
+        <button type="button" onclick="openGateAdmin()"
+          class="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold transition flex items-center justify-center gap-1.5">
+          <i class="fa-solid fa-lock text-amber-600"></i><span>관리자 로그인</span>
+        </button>
+      </div>
+      <div id="gate-admin-box" class="hidden space-y-2 border-t border-amber-200 pt-2.5">
+        <p class="text-[11px] font-extrabold text-amber-900">관리자 비밀번호</p>
+        <input id="gate-admin-pw" type="password" inputmode="numeric" autocomplete="off" placeholder="비밀번호"
+          class="w-full px-3.5 py-2.5 text-sm font-bold rounded-xl border border-amber-300 bg-amber-50 focus:bg-white focus:outline-none focus:border-amber-500" />
+        <div class="flex gap-2">
+          <button type="button" onclick="gateAdminLogin()"
+            class="flex-1 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold">관리자로 입장</button>
+          <button type="button" onclick="closeGateAdmin()"
+            class="px-3 py-2.5 rounded-xl bg-slate-100 text-slate-600 text-xs font-extrabold">취소</button>
+        </div>
+        <p id="gate-admin-err" class="hidden text-[11px] font-bold text-rose-600"></p>
+        <p class="text-[10px] text-slate-400 leading-relaxed">관리자 모드로 입장하면 승인·반납·차량 관리와 접속 로그를 볼 수 있습니다.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
 
   <!-- ===================================================================== -->
   <!-- TOP HEADER & SITE/VEHICLE QUICK BAR                                   -->
@@ -117,6 +166,8 @@
 
       <!-- Right Header Actions: Cloud Sync, AI Assistant & Admin Mode -->
       <div class="flex flex-wrap items-center gap-2">
+        <button type="button" onclick="logoutUser()" id="header-user-btn"
+          class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold border border-slate-300">로그인</button>
         <span id="cloud-status" class="px-2.5 py-1.5 rounded-xl bg-slate-900/85 border border-slate-700 text-slate-300 text-[11px] font-bold flex items-center gap-1.5">
           <i class="fa-solid fa-cloud text-slate-400"></i><span>이 기기에 저장 중</span>
         </span>
@@ -1467,66 +1518,36 @@
     const STORAGE_KEY = 'kum_aptiv_cs_korea_v3_2026';
 
     const DEFAULT_SITES = [
-      { id: 'sangbuk', name: '상북공장', address: '울산광역시 울주군 상북면 양등농공길 17', companyName: '케이유엠 유한책임회사', bizNo: '620-81-01200' },
-      { id: 'duseo', name: '두서공장', address: '울산광역시 울주군 두서면 전읍농공길 20', companyName: '', bizNo: '' },
-      { id: 'chungju', name: '충주공장', address: '충청북도 충주시 사업장', companyName: '', bizNo: '' },
-      { id: 'asan', name: '아산공장', address: '충청남도 아산시 사업장', companyName: '', bizNo: '' },
-      { id: 'yeongcheon', name: '영천공장', address: '경상북도 영천시 사업장', companyName: '', bizNo: '' },
-      { id: 'gunpo', name: '군포오피스', address: '경기도 군포시 오피스', companyName: '', bizNo: '' }
+      {"id": "sangbuk", "name": "상북공장", "bizNo": "620-81-01200", "address": "울산광역시 울주군 상북면 양등농공길 17", "companyName": "케이유엠 유한책임회사"},
+      {"id": "duseo", "name": "두서공장", "bizNo": "610-85-25052", "address": "울산광역시 울주군 두서면 전읍농공길 20", "companyName": "케이유엠 유한책임회사 두서공장"},
+      {"id": "chungju", "name": "충주공장", "bizNo": "303-85-26060", "address": "충청북도 충주시 대소원면 기업도시2로 47", "companyName": "케이유엠 유한책임회사 충주공장"},
+      {"id": "asan", "name": "아산공장", "bizNo": "505-81-13902", "address": "충청남도 아산시 둔포면 아산밸리중앙로 154-30", "companyName": "한국앱티브커넥션시스템즈 유한책임회사"},
+      {"id": "yeongcheon", "name": "영천공장", "bizNo": "505-85-21356", "address": "경상북도 영천시 북안면 운북로 1838", "companyName": "케이유엠 유한책임회사 영천지점"},
+      {"id": "gunpo", "name": "군포오피스", "bizNo": "505-81-13902", "address": "군포시 공단로 140번길 38, 12층", "companyName": "한국앱티브커넥션시스템즈 유한책임회사"}
     ];
 
     const DEFAULT_VEHICLES = [
-      {
-        id: 'car_124_9391',
-        siteId: 'sangbuk',
-        siteName: '상북공장',
-        model: 'AVANTE 1',
-        plate: '124호9391',
-        fuelType: '휘발유',
-        odometer: 48200,
-        status: 'available',
-        activeTripId: null
-      },
-      {
-        id: 'car_196_6184',
-        siteId: 'sangbuk',
-        siteName: '상북공장',
-        model: 'AVANTE 2',
-        plate: '196하6184',
-        fuelType: '휘발유',
-        odometer: 32410,
-        status: 'available',
-        activeTripId: null
-      },
-      {
-        id: 'car_203_6416',
-        siteId: 'sangbuk',
-        siteName: '상북공장',
-        model: '카니발',
-        plate: '203호6416',
-        fuelType: '경유',
-        odometer: 61890,
-        status: 'available',
-        activeTripId: null
-      },
-      {
-        id: 'car_201_5983',
-        siteId: 'sangbuk',
-        siteName: '상북공장',
-        model: '카니발1',
-        plate: '201호5983',
-        fuelType: '경유',
-        odometer: 29120,
-        status: 'available',
-        activeTripId: null
-      }
+      {"id": "car_124_9391", "siteId": "sangbuk", "siteName": "상북공장", "model": "AVANTE 1", "plate": "124호9391", "fuelType": "휘발유", "odometer": 92147, "status": "available", "activeTripId": null},
+      {"id": "car_196_6184", "siteId": "sangbuk", "siteName": "상북공장", "model": "AVANTE 2", "plate": "196하6184", "fuelType": "휘발유", "odometer": 32410, "status": "available", "activeTripId": null},
+      {"id": "car_203_6416", "siteId": "sangbuk", "siteName": "상북공장", "model": "카니발", "plate": "203호6416", "fuelType": "경유", "odometer": 61890, "status": "available", "activeTripId": null},
+      {"id": "car_201_5983", "siteId": "duseo", "siteName": "두서공장", "model": "카니발1", "plate": "201호5983", "fuelType": "경유", "odometer": 29120, "status": "available", "activeTripId": null},
+      {"id": "car_1796002168785", "siteId": "asan", "siteName": "아산공장", "model": "카니발", "plate": "225하6861", "fuelType": "경유", "odometer": 31929, "status": "available", "activeTripId": null},
+      {"id": "car_1796002191017", "siteId": "asan", "siteName": "아산공장", "model": "그랜저", "plate": "201호 5165", "fuelType": "휘발유", "odometer": 103737, "status": "available", "activeTripId": null},
+      {"id": "car_1796002213022", "siteId": "asan", "siteName": "아산공장", "model": "그랜저", "plate": "201호 5160", "fuelType": "휘발유", "odometer": 91629, "status": "available", "activeTripId": null},
+      {"id": "car_1796002241671", "siteId": "chungju", "siteName": "충주공장", "model": "K3", "plate": "18하1464", "fuelType": "휘발유", "odometer": 119726, "status": "available", "activeTripId": null},
+      {"id": "car_1796002256877", "siteId": "yeongcheon", "siteName": "영천공장", "model": "그랜져", "plate": "225하6821", "fuelType": "휘발유", "odometer": 33370, "status": "available", "activeTripId": null},
+      {"id": "car_1796002275238", "siteId": "gunpo", "siteName": "군포오피스", "model": "EV3", "plate": "17호3895", "fuelType": "전기", "odometer": 4184, "status": "available", "activeTripId": null},
+      {"id": "car_1796002296126", "siteId": "gunpo", "siteName": "군포오피스", "model": "소타타", "plate": "203호4084", "fuelType": "휘발유", "odometer": 29747, "status": "available", "activeTripId": null},
+      {"id": "car_1796002329776", "siteId": "gunpo", "siteName": "군포오피스", "model": "K5", "plate": "203호3804", "fuelType": "휘발유", "odometer": 40839, "status": "available", "activeTripId": null}
     ];
 
     const DEFAULT_MANAGERS = [
-      { id: 'mgr_1', name: '김용문 수석', role: '상북공장 총무·배차', siteId: 'sangbuk', level: 'site' },
-      { id: 'mgr_2', name: '조균환', role: '법인차량 배차 담당', siteId: 'sangbuk', level: 'site' },
-      { id: 'mgr_3', name: '조아름', role: '일정·반납 관리', siteId: 'sangbuk', level: 'site' },
-      { id: 'mgr_4', name: '오장훈', role: '상위 팀장·정비 총괄', siteId: '', level: 'leader' }
+      {"id": "mgr_1", "name": "김용문 수석", "role": "상북공장 법인차량 배차 담당", "level": "site", "siteId": ""},
+      {"id": "mgr_2", "name": "조균환 수석", "role": "두서공장 법인차량 배차 담당", "level": "site", "siteId": ""},
+      {"id": "mgr_3", "name": "한윤희 수석", "role": "충주공장 법인차량 배차 담당", "level": "site", "siteId": ""},
+      {"id": "mgr_4", "name": "전욱제 수석", "role": "아산공장 법인차량 배차 담당", "level": "site", "siteId": ""},
+      {"id": "mgr_1795595184162", "name": "김기범 수석", "role": "영천공장 법인차량 배차 담당", "level": "site", "siteId": ""},
+      {"id": "mgr_1795595196541", "name": "유영현 수석", "role": "군포오피스 법인차량 배차 담당", "level": "site", "siteId": ""}
     ];
 
     function generatePreloadedDispatches2026() {
@@ -1661,61 +1682,15 @@
     }
 
     const DEFAULT_TRIPS = [
-      {
-        id: 'trip_196_1',
-        vehicleId: 'car_196_6184',
-        plate: '196하6184',
-        siteName: '상북공장',
-        date: '2026-11-20',
-        dept: '품질보증팀',
-        driver: '임창훈 수석',
-        usageType: 'business',
-        startOdo: 32295,
-        endOdo: 32410,
-        distance: 115,
-        origin: '상북공장',
-        destination: '두서공장 · 양산 협력사',
-        purpose: '업무용 승용 운행 및 품질 점검',
-        startTime: '2026-11-20 09:05',
-        endTime: '2026-11-20 16:20',
-        status: 'completed'
-      },
-      {
-        id: 'trip_203_1',
-        vehicleId: 'car_203_6416',
-        plate: '203호6416',
-        siteName: '상북공장',
-        date: '2026-11-19',
-        dept: '생산관리팀',
-        driver: '송준호 수석',
-        usageType: 'business',
-        startOdo: 61640,
-        endOdo: 61890,
-        distance: 250,
-        origin: '상북공장',
-        destination: '영천공장',
-        purpose: '공장 간 라인 점검',
-        startTime: '2026-11-19 08:30',
-        endTime: '2026-11-19 18:10',
-        status: 'completed'
-      }
+      {"id": "trip_1795670763998", "date": "2026-11-26", "dept": "HR", "plate": "124호9391", "driver": "김용문", "endOdo": 92147, "origin": "상북공장", "status": "completed", "endTime": "2026-11-26 14:26", "purpose": "언양 외근", "distance": 4, "siteName": "상북공장", "startOdo": 92143, "startTime": "2026-11-26 14:26", "usageType": "business", "vehicleId": "car_124_9391", "fuelLogged": false, "destination": "언양 외근", "linkedDispatchId": "disp_1795670627786"},
+      {"id": "trip_1795655536798", "date": "2026-11-26", "dept": "HR", "plate": "124호9391", "driver": "김용문", "endOdo": 92143, "origin": "상북공장", "status": "completed", "endTime": "2026-11-26 11:10", "purpose": "언양 외근", "distance": 17, "siteName": "상북공장", "startOdo": 92126, "startTime": "2026-11-26 10:12", "usageType": "business", "vehicleId": "car_124_9391", "fuelLogged": false, "destination": "언양 외근", "linkedDispatchId": "disp_1795655388429"},
+      {"id": "trip_196_1", "date": "2026-11-20", "dept": "품질보증팀", "plate": "196하6184", "driver": "임창훈 수석", "endOdo": 32410, "origin": "상북공장", "status": "completed", "endTime": "2026-11-20 16:20", "purpose": "업무용 승용 운행 및 품질 점검", "distance": 115, "siteName": "상북공장", "startOdo": 32295, "startTime": "2026-11-20 09:05", "usageType": "business", "vehicleId": "car_196_6184", "destination": "두서공장 · 양산 협력사"},
+      {"id": "trip_203_1", "date": "2026-11-19", "dept": "생산관리팀", "plate": "203호6416", "driver": "송준호 수석", "endOdo": 61890, "origin": "상북공장", "status": "completed", "endTime": "2026-11-19 18:10", "purpose": "공장 간 라인 점검", "distance": 250, "siteName": "상북공장", "startOdo": 61640, "startTime": "2026-11-19 08:30", "usageType": "business", "vehicleId": "car_203_6416", "destination": "영천공장"},
+      {"id": "trip_1796005717219", "date": "2026-11-30", "dept": "HR", "plate": "124호9391", "driver": "김용문", "endOdo": 92147, "origin": "상북공장", "status": "completed", "endTime": "2026-11-30 11:28", "purpose": "기숙사 점검", "distance": 0, "siteName": "상북공장", "startOdo": 92147, "startTime": "2026-11-30 11:28", "usageType": "business", "vehicleId": "car_124_9391", "fuelLogged": false, "destination": "언양읍", "linkedDispatchId": "disp_1796004892375"}
     ];
 
     const DEFAULT_FUELS = [
-      {
-        id: 'fuel_196_1',
-        vehicleId: 'car_196_6184',
-        plate: '196하6184',
-        model: 'AVANTE 2',
-        date: '2026-11-20',
-        station: 'SK엔크린 길천산단주유소',
-        fuelType: '휘발유',
-        liters: 38.5,
-        amount: 63520,
-        odometer: 32405,
-        driver: '임창훈 수석',
-        note: '법인카드 주유'
-      }
+      {"id": "fuel_196_1", "date": "2026-11-20", "note": "법인카드 주유", "model": "AVANTE 2", "plate": "196하6184", "amount": 63520, "driver": "임창훈 수석", "liters": 38.5, "station": "SK엔크린 길천산단주유소", "fuelType": "휘발유", "odometer": 32405, "vehicleId": "car_196_6184"}
     ];
 
     function buildFreshState() {
@@ -4490,12 +4465,345 @@
     })();
     /* ===== APPROVAL-GATE v1 끝 ===== */
 
+    /* ===== ADMIN-APPROVE-UI v1 (2026-11-30) : 승인 대기 전용 목록 + 맨 위 정렬 ===== */
+    (function () {
+      const ORIG_RENDER = renderAll;
+
+      function pendingList() {
+        return (state.dispatches || []).filter(function (d) {
+          return d.status === 'pending' && d.returned === 'N';
+        });
+      }
+      function typeOf(d) { try { return d.dispType || computeDispatchType(d.pickup, d.returnAt); } catch (e) { return '단기'; } }
+      function fmtDt(s) { return s ? String(s).replace('T', ' ').slice(5, 16) : ''; }
+
+      window.rejectDispatch = function (dispId) {
+        if (!state.isAdmin && !state.isLeader) return;
+        const it = (state.dispatches || []).find(function (d) { return d.id === dispId; });
+        if (!it) return;
+        if (!confirm((it.requester || '신청자') + '님의 배차 신청을 거절(반려)할까요?')) return;
+        it.status = 'rejected';
+        it.rejectedAt = new Date().toISOString().slice(0, 16).replace('T', ' ');
+        it.rejectedBy = state.isLeader ? '상위 팀장' : '관리자';
+        try { saveState(); } catch (e) {}
+        showToast('배차 신청을 거절했습니다.', 'info');
+        renderAll();
+      };
+
+      function sortPendingFirst() {
+        const arr = state.dispatches;
+        if (!Array.isArray(arr) || arr.length < 2) return;
+        if (!arr.some(function (d) { return d.status === 'pending'; })) return;
+        const p = [], rest = [];
+        arr.forEach(function (d) { (d.status === 'pending' ? p : rest).push(d); });
+        p.sort(function (a, b) { return String(b.requestDate || '').localeCompare(String(a.requestDate || '')); });
+        state.dispatches = p.concat(rest);
+      }
+
+      function buildCards() {
+        const host = byId('admin-sub-dispatches');
+        if (!host) return;
+        let box = byId('admin-pending-cards');
+        if (!box) {
+          box = document.createElement('div');
+          box.id = 'admin-pending-cards';
+          box.className = 'bg-white rounded-2xl p-4 sm:p-5 border-2 border-amber-300 shadow-sm space-y-3';
+          host.insertBefore(box, host.firstChild);
+        }
+        const list = pendingList();
+        if (!list.length) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+        box.classList.remove('hidden');
+        const cards = list.map(function (d) {
+          const t = typeOf(d);
+          const canApprove = t !== '장기' || state.isLeader;
+          return '<div class="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-1.5">'
+            + '<div class="flex items-start justify-between gap-2">'
+            + '  <div class="min-w-0"><div class="text-sm font-extrabold text-slate-900 truncate">' + (d.requester || '') + (d.dept ? ' <span class="text-[10px] text-slate-500 font-bold">' + d.dept + '</span>' : '') + '</div>'
+            + '  <div class="text-[11px] font-bold text-blue-800">' + (d.vehicleLabel || '') + '</div></div>'
+            + '  <span class="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-extrabold ' + (t === '장기' ? 'bg-rose-100 text-rose-700' : 'bg-sky-100 text-sky-700') + '">' + t + '</span>'
+            + '</div>'
+            + '<div class="text-[11px] text-slate-600 font-semibold">⏰ ' + fmtDt(d.pickup) + ' ~ ' + fmtDt(d.returnAt) + '</div>'
+            + '<div class="text-[11px] text-slate-600">📍 ' + (d.destination || d.purpose || '-') + '</div>'
+            + '<div class="flex gap-2 pt-1">'
+            + '  <button type="button" onclick="adminApproveDispatch(\'' + d.id + '\')" class="flex-1 py-2 rounded-lg text-white text-xs font-extrabold ' + (canApprove ? 'bg-blue-600' : 'bg-slate-300 text-slate-600') + '">승인 (' + (t === '장기' ? '팀장' : '담당자') + ')</button>'
+            + '  <button type="button" onclick="rejectDispatch(\'' + d.id + '\')" class="px-3 py-2 rounded-lg bg-rose-100 text-rose-700 text-xs font-extrabold">거절</button>'
+            + '</div></div>';
+        }).join('');
+        box.innerHTML = '<div class="flex items-center justify-between border-b border-slate-100 pb-2">'
+          + '<h3 class="text-base font-extrabold text-slate-900">🔔 승인 대기 <span class="text-rose-600">' + list.length + '건</span></h3>'
+          + '<span class="text-[10px] font-bold text-slate-500">승인해야 사원이 배차불러오기·출발등록 가능</span></div>'
+          + '<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">' + cards + '</div>';
+        const bt = byId('admin-pending-badge-text'); if (bt) bt.textContent = '승인 대기 ' + list.length + '건';
+        const bb = byId('admin-pending-badge'); if (bb) bb.classList.remove('hidden');
+      }
+
+      renderAll = function () {
+        try { sortPendingFirst(); } catch (e) {}
+        const r = ORIG_RENDER.apply(this, arguments);
+        try { buildCards(); } catch (e) {}
+        return r;
+      };
+      setTimeout(function () { try { buildCards(); } catch (e) {} }, 500);
+      console.log('[ADMIN-APPROVE-UI v1] 적용됨 — 승인 대기 카드 + 맨 위 정렬');
+    })();
+    /* ===== ADMIN-APPROVE-UI v1 끝 ===== */
+
+    window.openGateAdmin = function () {
+      var box = byId('gate-admin-box');
+      if (!box) return;
+      box.classList.remove('hidden');
+      var e = byId('gate-admin-err'); if (e) e.classList.add('hidden');
+      if (byId('gate-admin-pw')) { byId('gate-admin-pw').value = ''; byId('gate-admin-pw').focus(); }
+    };
+    window.closeGateAdmin = function () {
+      var box = byId('gate-admin-box');
+      if (box) box.classList.add('hidden');
+    };
+    window.gateAdminLogin = function () {
+      var pw = (byId('gate-admin-pw') && byId('gate-admin-pw').value || '').trim();
+      var err = byId('gate-admin-err');
+      function fail(m) { if (err) { err.textContent = m; err.classList.remove('hidden'); } }
+      if (!pw) return fail('비밀번호를 입력해 주세요.');
+      if (pw !== (state.adminPassword || '1234')) return fail('비밀번호가 올바르지 않습니다.');
+      state.isAdmin = true;
+      currentUser = { name: '관리자', empNo: 'ADMIN', siteId: '', deviceId: deviceId(), at: new Date().toISOString(), isAdmin: true };
+      try { localStorage.setItem(USER_KEY, JSON.stringify(currentUser)); } catch (e) {}
+      ensureLogState();
+      state.loginLog.unshift({
+        id: 'log_' + Date.now() + '_adm',
+        name: '관리자', empNo: 'ADMIN', siteId: '', siteName: '전체',
+        device: uaLabel(), deviceId: currentUser.deviceId,
+        at: new Date().toISOString().slice(0, 16).replace('T', ' ')
+      });
+      if (state.loginLog.length > 300) state.loginLog = state.loginLog.slice(0, 300);
+      try { saveState(); } catch (e) {}
+      byId('user-gate').classList.add('hidden');
+      document.body.style.overflow = '';
+      if (typeof switchTab === 'function') { try { switchTab('admin'); } catch (e) {} }
+      try { renderAll(); } catch (e) {}
+      showToast('관리자 모드로 입장했습니다.', 'success');
+      if (typeof cloudOn !== 'undefined' && cloudOn) { try { cloudPush(true); } catch (e) {} }
+    };
+
+    /* ===== USER-GATE v1 (2026-11-30) : 성명·사번 로그인 + 접속/배차 로그 ===== */
+    var USER_KEY = 'kum_user_v1';
+    var DEVICE_KEY = 'kum_device_id_v1';
+    var currentUser = null;
+
+    function deviceId() {
+      try {
+        var d = localStorage.getItem(DEVICE_KEY);
+        if (!d) { d = 'dev_' + Math.random().toString(36).slice(2, 10); localStorage.setItem(DEVICE_KEY, d); }
+        return d;
+      } catch (e) { return 'dev_unknown'; }
+    }
+    function uaLabel() {
+      var u = navigator.userAgent || '';
+      if (/iPhone|iPad/i.test(u)) return '아이폰';
+      if (/Android/i.test(u)) return '안드로이드';
+      if (/Mac OS X/i.test(u)) return '맥';
+      if (/Windows/i.test(u)) return '윈도우 PC';
+      return '기타';
+    }
+    function loadUser() { try { currentUser = JSON.parse(localStorage.getItem(USER_KEY) || 'null'); } catch (e) { currentUser = null; } }
+
+    function ensureLogState() {
+      if (!state || typeof state !== 'object') return;
+      if (!Array.isArray(state.loginLog)) state.loginLog = [];
+      if (!Array.isArray(state.vehicles)) state.vehicles = [];
+    }
+
+    async function mergeRemote(remote) {
+      ['dispatches', 'trips', 'fuels', 'vehicles', 'sites', 'managers', 'loginLog'].forEach(function (k) {
+        if (Array.isArray(remote[k]) && remote[k].length) state[k] = unionById(state[k], remote[k]);
+      });
+      if (remote.adminPassword) state.adminPassword = remote.adminPassword;
+      var rc = remote.__cloudCfg;
+      if (rc && rc.url && rc.key && cloudCfg && rc.url === cloudCfg.url) {
+        var cand = { url: rc.url, key: rc.key, table: rc.table || 'dispatch_state' };
+        if ((cand.key !== cloudCfg.key || cand.table !== (cloudCfg.table || 'dispatch_state')) && await cfgPing(cand)) {
+          cloudCfg = cand;
+          localStorage.setItem(CLOUD_KEY, JSON.stringify(cloudCfg));
+          cfgHistAdd(cloudCfg);
+        }
+      }
+    }
+
+    window.showUserGate = function () {
+      var g = byId('user-gate');
+      if (!g) return;
+      var sel = byId('gate-site');
+      if (sel) {
+        sel.innerHTML = (state.sites || []).map(function (s) { return '<option value="' + s.id + '">' + s.name + '</option>'; }).join('');
+      }
+      if (byId('gate-name')) byId('gate-name').value = '';
+      if (byId('gate-empno')) byId('gate-empno').value = '';
+      if (byId('gate-err')) byId('gate-err').classList.add('hidden');
+      g.classList.remove('hidden');
+      document.body.style.overflow = 'hidden';
+      setTimeout(function () { if (byId('gate-name')) byId('gate-name').focus(); }, 120);
+    };
+
+    window.submitUserGate = function () {
+      var name = (byId('gate-name') && byId('gate-name').value || '').trim();
+      var emp = (byId('gate-empno') && byId('gate-empno').value || '').trim();
+      var siteId = (byId('gate-site') && byId('gate-site').value) || '';
+      var err = byId('gate-err');
+      function fail(m) { if (err) { err.textContent = m; err.classList.remove('hidden'); } }
+      if (name.length < 2) return fail('성명을 2자 이상 입력해 주세요.');
+      if (!/^[0-9A-Za-z-]{3,}$/.test(emp)) return fail('사번을 3자 이상(숫자/영문) 입력해 주세요.');
+      ensureLogState();
+      currentUser = { name: name, empNo: emp, siteId: siteId, deviceId: deviceId(), at: new Date().toISOString() };
+      try { localStorage.setItem(USER_KEY, JSON.stringify(currentUser)); } catch (e) {}
+      state.loginLog.unshift({
+        id: 'log_' + Date.now() + '_' + currentUser.deviceId.slice(-4),
+        name: name, empNo: emp, siteId: siteId, siteName: (state.sites.find(function (s) { return s.id === siteId; }) || {}).name || '',
+        device: uaLabel(), deviceId: currentUser.deviceId, at: new Date().toISOString().slice(0, 16).replace('T', ' ')
+      });
+      if (state.loginLog.length > 300) state.loginLog = state.loginLog.slice(0, 300);
+      try { saveState(); } catch (e) {}
+      byId('user-gate').classList.add('hidden');
+      document.body.style.overflow = '';
+      showToast(name + '님 환영합니다. (사번 ' + emp + ')', 'success');
+      try { renderAll(); } catch (e) {}
+      if (typeof cloudOn !== 'undefined' && cloudOn) { try { cloudPush(true); } catch (e) {} }
+    };
+
+    window.logoutUser = function () {
+      if (!confirm('로그아웃하고 성명·사번 입력 화면으로 돌아갈까요?')) return;
+      try { localStorage.removeItem(USER_KEY); } catch (e) {}
+      currentUser = null;
+      window.showUserGate();
+    };
+
+    (function wrapDispatchSubmit() {
+      var ORIG = window.submitDispatchForm;
+      window.submitDispatchForm = function (e) {
+        try {
+          ensureLogState();
+          if (!currentUser) { if (e) e.preventDefault(); window.showUserGate(); return; }
+          if (byId('disp-requester')) byId('disp-requester').value = currentUser.name;
+        } catch (err) {}
+        var r = ORIG.apply(this, arguments);
+        setTimeout(function () {
+          try {
+            var arr = state.dispatches;
+            if (arr && arr.length && !arr[0].empNo) {
+              arr[0].empNo = currentUser.empNo;
+              arr[0].userId = currentUser.deviceId;
+              arr[0].device = uaLabel();
+              saveState();
+            }
+          } catch (e2) {}
+        }, 0);
+        return r;
+      };
+    })();
+
+    function renderUserBadge() {
+      var btn = byId('header-user-btn');
+      if (btn) btn.textContent = currentUser ? (currentUser.name + ' · ' + currentUser.empNo) : '로그인';
+    }
+    function renderLogPanel() {
+      var host = byId('admin-sub-dispatches');
+      if (!host) return;
+      var box = byId('admin-user-log');
+      if (!box) {
+        box = document.createElement('div');
+        box.id = 'admin-user-log';
+        box.className = 'bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-sm space-y-3';
+        host.insertBefore(box, host.firstChild.nextSibling || null);
+      }
+      ensureLogState();
+      var logs = (state.loginLog || []).slice(0, 15);
+      var disp = (state.dispatches || []).filter(function (d) { return d.empNo; }).slice(0, 15);
+      var logRows = logs.length ? logs.map(function (l) {
+        return '<tr><td class="py-2 px-2 whitespace-nowrap text-[11px]">' + (l.at || '') + '</td>'
+          + '<td class="py-2 px-2 font-extrabold text-slate-900">' + (l.name || '') + '</td>'
+          + '<td class="py-2 px-2 font-mono text-blue-700">' + (l.empNo || '') + '</td>'
+          + '<td class="py-2 px-2 text-[11px]">' + (l.siteName || '-') + '</td>'
+          + '<td class="py-2 px-2 text-[11px] text-slate-500">' + (l.device || '') + '</td></tr>';
+      }).join('') : '<tr><td colspan="5" class="py-4 text-center text-slate-400 text-xs">접속 기록이 없습니다.</td></tr>';
+      var dispRows = disp.length ? disp.map(function (d) {
+        var st = d.status === 'pending' ? '<span class="text-amber-700 font-extrabold">대기</span>'
+          : d.status === 'rejected' ? '<span class="text-rose-600 font-extrabold">거절</span>'
+          : d.status === 'returned' ? '<span class="text-emerald-700 font-extrabold">반납</span>'
+          : '<span class="text-blue-700 font-extrabold">승인</span>';
+        return '<tr><td class="py-2 px-2 whitespace-nowrap text-[11px]">' + (d.requestDate || '') + '</td>'
+          + '<td class="py-2 px-2 font-extrabold text-slate-900">' + (d.requester || '') + '</td>'
+          + '<td class="py-2 px-2 font-mono text-blue-700">' + (d.empNo || '-') + '</td>'
+          + '<td class="py-2 px-2 text-[11px]">' + (d.vehicleLabel || '') + '</td>'
+          + '<td class="py-2 px-2 text-[11px] whitespace-nowrap">' + String(d.pickup || '').slice(5, 16) + '</td>'
+          + '<td class="py-2 px-2 text-center">' + st + '</td></tr>';
+      }).join('') : '<tr><td colspan="6" class="py-4 text-center text-slate-400 text-xs">사번이 기록된 배차 신청이 없습니다.</td></tr>';
+      box.innerHTML = '<div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">'
+        + '<h3 class="text-base font-extrabold text-slate-900">📋 접속 · 배차 로그</h3>'
+        + '<div class="flex gap-2">'
+        + '<button type="button" onclick="logoutUser()" class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-extrabold">내 계정 전환</button>'
+        + '<button type="button" onclick="copyLogCsv()" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-extrabold">CSV 복사</button>'
+        + '</div></div>'
+        + '<div><p class="text-[11px] font-extrabold text-slate-600 mb-1">최근 접속 (최대 15건 · 전체 ' + (state.loginLog || []).length + '건)</p>'
+        + '<div class="overflow-x-auto"><table class="w-full text-left text-xs"><thead><tr class="bg-slate-100 text-slate-700">'
+        + '<th class="py-2 px-2 font-extrabold">일시</th><th class="py-2 px-2 font-extrabold">성명</th><th class="py-2 px-2 font-extrabold">사번</th><th class="py-2 px-2 font-extrabold">사업장</th><th class="py-2 px-2 font-extrabold">기기</th>'
+        + '</tr></thead><tbody class="divide-y divide-slate-100">' + logRows + '</tbody></table></div></div>'
+        + '<div><p class="text-[11px] font-extrabold text-slate-600 mb-1">최근 배차 신청 (사번 포함 · 최대 15건)</p>'
+        + '<div class="overflow-x-auto"><table class="w-full text-left text-xs"><thead><tr class="bg-slate-100 text-slate-700">'
+        + '<th class="py-2 px-2 font-extrabold">신청일</th><th class="py-2 px-2 font-extrabold">신청자</th><th class="py-2 px-2 font-extrabold">사번</th><th class="py-2 px-2 font-extrabold">차량</th><th class="py-2 px-2 font-extrabold">수령</th><th class="py-2 px-2 font-extrabold text-center">상태</th>'
+        + '</tr></thead><tbody class="divide-y divide-slate-100">' + dispRows + '</tbody></table></div></div>';
+    }
+    window.copyLogCsv = function () {
+      ensureLogState();
+      var lines = ['구분,일시,성명,사번,사업장,기기'];
+      (state.loginLog || []).forEach(function (l) {
+        lines.push(['접속', l.at || '', l.name || '', l.empNo || '', l.siteName || '', l.device || ''].join(','));
+      });
+      lines.push('');
+      lines.push('신청일,신청자,사번,차량,수령,상태');
+      (state.dispatches || []).forEach(function (d) {
+        if (!d.empNo) return;
+        lines.push([d.requestDate || '', d.requester || '', d.empNo || '', d.vehicleLabel || '', d.pickup || '', d.status || ''].join(','));
+      });
+      try {
+        navigator.clipboard.writeText(lines.join('\n'));
+        showToast('로그를 CSV로 복사했습니다. 메모장/엑셀에 붙여넣으세요.', 'success');
+      } catch (e) { showToast('복사 실패: ' + e.message, 'error'); }
+    };
+
+    (function wrapRenderForGate() {
+      var ORIG_R = renderAll;
+      renderAll = function () {
+        var r = ORIG_R.apply(this, arguments);
+        try { ensureLogState(); renderUserBadge(); renderLogPanel(); } catch (e) {}
+        return r;
+      };
+    })();
+
+    (function bootGate() {
+      loadUser();
+      ensureLogState();
+      function go() {
+        ensureLogState();
+        renderUserBadge();
+        if (!currentUser) window.showUserGate();
+      }
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go);
+      else setTimeout(go, 300);
+      window.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' && byId('user-gate') && !byId('user-gate').classList.contains('hidden')) {
+          if (e.target && (e.target.id === 'gate-name' || e.target.id === 'gate-empno')) window.submitUserGate();
+        }
+      });
+      console.log('[USER-GATE v1] 적용됨 — 성명·사번 로그인 / 접속·배차 로그');
+    })();
+    /* ===== USER-GATE v1 끝 ===== */
+
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', bootApp);
     } else {
       bootApp();
     }
   </script>
+<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>
 <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>
 <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>
 <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>
