@@ -1370,6 +1370,7 @@
       </div>
       <form onsubmit="submitPasswordCheck(event)" class="space-y-3">
         <p class="text-xs text-slate-500">관리자 비밀번호를 입력하세요. (기본 비밀번호: <strong class="text-slate-800">1234</strong>)</p>
+        <select id="pw-modal-manager" class="w-full px-3 py-2.5 text-sm font-bold rounded-xl border border-slate-300 bg-white"></select>
         <input type="password" id="pw-modal-input" required autofocus placeholder="비밀번호 입력"
           class="w-full px-4 py-3 text-center text-base font-extrabold tracking-widest rounded-xl border border-slate-300 focus:outline-none focus:border-aptiv-navy" />
         <button type="submit" class="w-full py-3 rounded-xl bg-aptiv-navy hover:bg-slate-800 text-white text-sm font-extrabold transition">
@@ -1735,11 +1736,14 @@
         if (!Array.isArray(merged.managers) || merged.managers.length === 0) {
           merged.managers = JSON.parse(JSON.stringify(DEFAULT_MANAGERS));
         }
-        merged.managers = merged.managers.map(m => ({
-          ...m,
-          siteId: m.siteId || '',
-          level: m.level === 'leader' ? 'leader' : 'site'
-        }));
+        merged.managers = merged.managers.map(m => {
+          let sid = m.siteId || '';
+          if (!sid) {
+            const hit = (Array.isArray(merged.sites) ? merged.sites : []).find(s2 => String(m.role || '').includes(s2.name));
+            if (hit) sid = hit.id;
+          }
+          return { ...m, siteId: sid, level: m.level === 'leader' ? 'leader' : 'site' };
+        });
         if (!Array.isArray(merged.dispatches)) merged.dispatches = generatePreloadedDispatches2026();
         merged.dispatches = merged.dispatches.map(d => ({
           ...d,
@@ -2232,6 +2236,16 @@
       pwMode = mode === 'leader' ? 'leader' : 'admin';
       const t = byId('pw-modal-title');
       if (t) t.textContent = pwMode === 'leader' ? '팀장 모드 비밀번호 (장기 배차 승인)' : '관리자 모드 비밀번호';
+      const msel = byId('pw-modal-manager');
+      if (msel) {
+        msel.classList.toggle('hidden', pwMode === 'leader');
+        msel.innerHTML = '<option value="">— 접속자 선택 (안 고르면 전체 권한) —</option>' +
+          (state.managers || []).map(m => {
+            const site = (state.sites || []).find(s => s.id === m.siteId);
+            return `<option value="${m.id}">${m.name} · ${m.role || '담당'}${site ? ` [${site.name}]` : ''}</option>`;
+          }).join('');
+        msel.value = '';
+      }
       const inp = byId('pw-modal-input');
       const modal = byId('pw-modal');
       if (inp) inp.value = '';
@@ -2260,7 +2274,12 @@
         state.activeTab = 'admin';
         saveState();
         closeModal('pw-modal');
-        showToast('관리자 모드로 접속되었습니다.', 'success');
+        const msel2 = byId('pw-modal-manager');
+        const picked = msel2 ? (state.managers || []).find(m => m.id === msel2.value) : null;
+        const pickedSite = picked && picked.siteId ? (state.sites || []).find(s => s.id === picked.siteId) : null;
+        window.__scopeSiteId = pickedSite ? picked.siteId : '';
+        try { localStorage.setItem('kum_scope_v1', window.__scopeSiteId || ''); } catch (e) {}
+        showToast(pickedSite ? `${picked.name} 접속 — ${pickedSite.name} 정보만 표시됩니다.` : '관리자 모드로 접속되었습니다.', 'success');
         renderAll();
         maybeShowPendingNotify();
       } else {
@@ -2303,7 +2322,7 @@
 
     // --- 승인 대기 알림 팝업 (관리자·팀장 로그인 시) ---
     function maybeShowPendingNotify() {
-      const pendings = state.dispatches.filter(d => d.status === 'pending');
+      const pendings = state.dispatches.filter(d => scopedOk(d) &&  d.status === 'pending');
       if (!pendings.length) return;
       const list = byId('admin-notify-list');
       if (!list) return;
@@ -2391,7 +2410,7 @@
         const dayStart = parseDateMs(dateStr + 'T00:00:00');
         const dayEnd = parseDateMs(dateStr + 'T23:59:59');
         const items = state.dispatches.filter(d => {
-          if (state.selectedSiteId !== 'ALL' && d.siteId !== state.selectedSiteId) return false;
+          if (effSite() !== 'ALL' && d.siteId !== effSite()) return false;
           if (d.status === 'rejected') return false;
           const s = parseDateMs(d.pickup), e = parseDateMs(d.returnAt);
           if (!Number.isFinite(s) || !Number.isFinite(e)) return false;
@@ -2425,7 +2444,7 @@
     window.calDayDetail = function(dateStr) {
       const dayStart = parseDateMs(dateStr + 'T00:00:00'), dayEnd = parseDateMs(dateStr + 'T23:59:59');
       const items = state.dispatches.filter(d => {
-        if (state.selectedSiteId !== 'ALL' && d.siteId !== state.selectedSiteId) return false;
+        if (effSite() !== 'ALL' && d.siteId !== effSite()) return false;
         if (d.status === 'rejected') return false;
         const s = parseDateMs(d.pickup), e2 = parseDateMs(d.returnAt);
         if (!Number.isFinite(s) || !Number.isFinite(e2)) return false;
@@ -2544,6 +2563,28 @@
 
     window.logoutAdmin = function() {
       state.isAdmin = false;
+      window.__scopeSiteId = '';
+      try { localStorage.removeItem('kum_scope_v1'); } catch (e) {}
+    window.syncSiteLocks = function () {
+      var userLock = !!(typeof currentUser !== 'undefined' && currentUser && !state.isAdmin);
+      if (userLock && currentUser.siteId && (state.sites || []).some(function (s3) { return s3.id === currentUser.siteId; }) && state.selectedSiteId !== currentUser.siteId) {
+        state.selectedSiteId = currentUser.siteId;
+        var sc1 = state.vehicles.filter(function (v) { return v.siteId === currentUser.siteId; });
+        if (sc1.length && !sc1.some(function (v) { return v.id === state.selectedVehicleId; })) state.selectedVehicleId = sc1[0].id;
+      }
+      var locked = !!((state.isAdmin && window.__scopeSiteId) || userLock);
+      var cur = effSite();
+      var top = byId('top-site-select');
+      if (top) { top.disabled = locked; if (locked) top.title = '소속 사업장은 입장 시 선택한 사업장으로 고정됩니다.'; }
+      Array.prototype.forEach.call(document.querySelectorAll('select'), function (el) {
+        var id = el.id || '';
+        if (!/site/i.test(id)) return;
+        if (id === 'top-site-select' || id === 'gate-site' || id === 'pw-modal-manager' || id.indexOf('adm') === 0) return;
+        var has = Array.prototype.some.call(el.options || [], function (o) { return o.value === cur; });
+        if (has) el.value = cur;
+        if (locked) { el.disabled = true; el.title = '소속 사업장은 입장 시 선택한 사업장으로 고정됩니다.'; }
+      });
+    };
       if (state.activeTab === 'admin') state.activeTab = 'dispatch';
       saveState();
       showToast('관리자 모드가 잠겼습니다.', 'info');
@@ -2597,6 +2638,8 @@
     window.handleTopSiteChange = function() {
       const sel = byId('top-site-select');
       if (!sel) return;
+      if (!state.isAdmin && typeof currentUser !== 'undefined' && currentUser) { sel.value = effSite(); showToast('본인 소속 사업장만 이용할 수 있습니다. 변경은 로그아웃 후 다시 입장해 주세요.', 'warning'); return; }
+      if (state.isAdmin && window.__scopeSiteId) { sel.value = effSite(); showToast('소속 사업장 지정 관리자는 해당 사업장 정보만 볼 수 있습니다.', 'warning'); return; }
       state.selectedSiteId = sel.value;
       const scoped = state.selectedSiteId === 'ALL'
         ? state.vehicles
@@ -3570,9 +3613,16 @@
     // =====================================================================
     // RENDER ENGINE (ALL TABS, SELECTORS, TABLES & 2026 LOG FORM)
     // =====================================================================
+    window.__scopeSiteId = '';
+    function effSite() {
+      if (state.isAdmin && window.__scopeSiteId && state.sites.some(s => s.id === window.__scopeSiteId)) return window.__scopeSiteId;
+      return state.selectedSiteId;
+    }
+    function scopedOk(d) { return !window.__scopeSiteId || d.siteId === window.__scopeSiteId; }
+
     function renderHeaderCompany() {
       const sel = byId('top-site-select');
-      const siteId = sel && sel.value ? sel.value : (state.selectedSiteId || 'ALL');
+      const siteId = sel && sel.value ? sel.value : (effSite() || 'ALL');
       const nameEl = byId('header-company-name');
       const bizEl = byId('header-bizno');
       if (!nameEl || !bizEl) return;
@@ -3602,6 +3652,7 @@
         renderDispatchTab();
         renderQrLogTab();
         renderAdminTab();
+        try { syncSiteLocks(); } catch (e2) {}
       } catch (e) {
         // Prevent uncaught errors from breaking UI
       }
@@ -3612,10 +3663,12 @@
       const vehSel = byId('top-vehicle-select');
       if (siteSel) {
         siteSel.innerHTML = `<option value="ALL">전체 사업장 (${state.sites.length}곳)</option>` +
-          state.sites.map(s => `<option value="${s.id}" ${s.id === state.selectedSiteId ? 'selected' : ''}>${s.name}</option>`).join('');
+          state.sites.map(s => `<option value="${s.id}" ${s.id === effSite() ? 'selected' : ''}>${s.name}</option>`).join('');
+        siteSel.disabled = !!(state.isAdmin && window.__scopeSiteId);
+        if (siteSel.disabled) siteSel.title = '소속 사업장 지정 관리자는 해당 사업장만 볼 수 있습니다.';
       }
 
-      const scopedCars = state.selectedSiteId === 'ALL'
+      const scopedCars = effSite() === 'ALL'
         ? state.vehicles
         : state.vehicles.filter(v => v.siteId === state.selectedSiteId);
 
@@ -3631,8 +3684,8 @@
       const drivingCount = scopedCars.filter(v => v.status === 'in_use').length;
       const unreturnedCount = state.dispatches.filter(d => {
         if (d.returned !== 'N' || d.status === 'rejected') return false;
-        if (state.selectedSiteId === 'ALL') return true;
-        return d.siteId === state.selectedSiteId;
+        if (effSite() === 'ALL') return true;
+        return d.siteId === effSite();
       }).length;
 
       if (byId('kpi-site-cars')) byId('kpi-site-cars').textContent = `${scopedCars.length}대`;
@@ -3716,7 +3769,7 @@
       const q = (byId('disp-search-input')?.value || '').trim().toLowerCase();
 
       const filtered = state.dispatches.filter(d => {
-        if (state.selectedSiteId !== 'ALL' && d.siteId !== state.selectedSiteId) return false;
+        if (effSite() !== 'ALL' && d.siteId !== effSite()) return false;
         if (!q) return true;
         return [d.requester, d.passengers, d.vehicleLabel, d.purpose, d.destination, d.dept, d.manager, d.siteName, d.remark]
           .some(field => String(field || '').toLowerCase().includes(q));
@@ -3884,7 +3937,7 @@
     }
 
     function updatePendingAlerts() {
-      const pendings = state.dispatches.filter(d => d.status === 'pending');
+      const pendings = state.dispatches.filter(d => scopedOk(d) &&  d.status === 'pending');
       const dupPendings = pendings.filter(d => dispatchHasTimeOverlap(d));
       const hasAny = pendings.length > 0;
 
@@ -3945,7 +3998,7 @@
 
       const admDispTbody = byId('admin-dispatch-tbody');
       if (admDispTbody) {
-        admDispTbody.innerHTML = state.dispatches.slice(0, 40).map(d => {
+        admDispTbody.innerHTML = state.dispatches.filter(d => scopedOk(d)).slice(0, 40).map(d => {
           const type = d.dispType || computeDispatchType(d.pickup, d.returnAt);
           const canApprove = type !== '장기' || state.isLeader;
           return `
@@ -4002,7 +4055,7 @@
 
       const admVehTbody = byId('adm-vehicles-tbody');
       if (admVehTbody) {
-        admVehTbody.innerHTML = state.vehicles.map(v => `
+        admVehTbody.innerHTML = state.vehicles.filter(v => v.siteId === effSite()).map(v => `
           <tr>
             <td class="py-2.5 px-3 font-bold text-slate-700">${v.siteName}</td>
             <td class="py-2.5 px-3 font-extrabold text-slate-900">${v.model}</td>
@@ -4683,6 +4736,11 @@
       ensureLogState();
       currentUser = { name: name, empNo: emp, siteId: siteId, deviceId: deviceId(), at: new Date().toISOString() };
       try { localStorage.setItem(USER_KEY, JSON.stringify(currentUser)); } catch (e) {}
+      if (siteId && (state.sites || []).some(function (s2) { return s2.id === siteId; })) {
+        state.selectedSiteId = siteId;
+        var sc0 = state.vehicles.filter(function (v) { return v.siteId === siteId; });
+        if (sc0.length && !sc0.some(function (v) { return v.id === state.selectedVehicleId; })) state.selectedVehicleId = sc0[0].id;
+      }
       state.loginLog.unshift({
         id: 'log_' + Date.now() + '_' + currentUser.deviceId.slice(-4),
         name: name, empNo: emp, siteId: siteId, siteName: (state.sites.find(function (s) { return s.id === siteId; }) || {}).name || '',
@@ -4808,6 +4866,15 @@
 
     (function bootGate() {
       loadUser();
+      try {
+        if (currentUser && !state.isAdmin && currentUser.siteId && (state.sites || []).some(function (s4) { return s4.id === currentUser.siteId; })) {
+          state.selectedSiteId = currentUser.siteId;
+          var sc2 = state.vehicles.filter(function (v) { return v.siteId === currentUser.siteId; });
+          if (sc2.length && !sc2.some(function (v) { return v.id === state.selectedVehicleId; })) state.selectedVehicleId = sc2[0].id;
+        }
+        var savedScope = localStorage.getItem('kum_scope_v1');
+        if (state.isAdmin && savedScope && (state.sites || []).some(function (s5) { return s5.id === savedScope; })) window.__scopeSiteId = savedScope;
+      } catch (e) {}
       ensureLogState();
       function go() {
         ensureLogState();
