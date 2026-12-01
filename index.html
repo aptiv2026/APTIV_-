@@ -1948,10 +1948,8 @@
     }
 
     async function mergeRemote(remote) {
-      // 간단한 최신-우선 병합: 배열형 필드는 길이가 긴 쪽(더 많은 기록) 우선, 설정값은 원격 우선
-      ['dispatches', 'trips', 'fuels', 'vehicles', 'sites', 'managers'].forEach(k => {
-        if (Array.isArray(remote[k]) && (!Array.isArray(state[k]) || remote[k].length >= state[k].length)) state[k] = remote[k];
-      });
+      // [FIX] 톰스톤 우선 병합 (길이 비교 방식 폐기)
+      mergeRemoteCore___(remote);
       if (remote.adminPassword) state.adminPassword = remote.adminPassword;
       if (typeof remote.selectedSiteId === 'string') state.selectedSiteId = remote.selectedSiteId;
       // 설정 자동 갱신: 같은 프로젝트(URL 동일)의 새 키가 행에 기록돼 있고 실제로 작동하면 채택
@@ -3324,6 +3322,7 @@
         state.selectedVehicleId = state.vehicles[0] ? state.vehicles[0].id : '';
       }
       saveState();
+      try { if (typeof cloudOn !== 'undefined' && cloudOn && typeof cloudPush === 'function') { lastPushHash = ''; cloudPush(true).catch(function () {}); } } catch (e) {}
       showToast(`[${car.model} ${car.plate}] 차량이 삭제되었습니다.`, 'info');
       renderAll();
     };
@@ -4399,6 +4398,53 @@
         if (state[key].indexOf(id) < 0) state[key].push(id);
       } catch (e) {}
     }
+    /* ── [FIX] 톰스톤(삭제 표시) 우선 병합 코어 ─────────────────────────
+       삭제된 id 는 로컬·원격 톰스톤 목록을 합쳐 '무조건' 제거한 뒤 병합한다.
+       (기존: 배열 길이가 긴 쪽/무조건 union → 삭제한 차량이 되살아남) */
+    function tombKey___(k) { return 'deleted' + k.charAt(0).toUpperCase() + k.slice(1); }
+    function tombUnion___(remote, k) {
+      var dk = tombKey___(k);
+      var a = (Array.isArray(state[dk]) ? state[dk] : []).map(String);
+      var b = (remote && Array.isArray(remote[dk])) ? remote[dk].map(String) : [];
+      var t = [];
+      var seen = {};
+      a.concat(b).forEach(function (x) { if (x && !seen[x]) { seen[x] = 1; t.push(x); } });
+      if (t.length) state[dk] = t;
+      return t;
+    }
+    function mergeRemoteCore___(remote) {
+      if (!remote || typeof remote !== 'object') return state;
+      ['dispatches', 'trips', 'fuels', 'vehicles', 'sites', 'managers', 'loginLog'].forEach(function (k) {
+        var tomb = tombUnion___(remote, k);
+        var del = {};
+        tomb.forEach(function (x) { del[x] = 1; });
+        var mine = (Array.isArray(state[k]) ? state[k] : []).filter(function (x) { return x && !del[String(x.id)]; });
+        var theirs = (Array.isArray(remote[k]) ? remote[k] : []).filter(function (x) { return x && !del[String(x.id)]; });
+        var map = {}, order = [];
+        mine.forEach(function (x) {
+          var id = String(x.id); if (!map[id]) { map[id] = x; order.push(id); }
+        });
+        theirs.forEach(function (x) {
+          var id = String(x.id);
+          if (!map[id]) { map[id] = x; order.push(id); } else { map[id] = x; } /* 원격 우선 */
+        });
+        state[k] = order.map(function (id) { return map[id]; });
+      });
+      if (remote.adminPassword) state.adminPassword = remote.adminPassword;
+      if (typeof remote.selectedSiteId === 'string' && !state.__keepLocalSel) state.selectedSiteId = remote.selectedSiteId;
+      window.__lastMergedAt = new Date().toISOString();
+      return state;
+    }
+    window.reapplyTombstones = function () {
+      ['dispatches', 'trips', 'fuels', 'vehicles', 'sites', 'managers'].forEach(function (k) {
+        var t = (Array.isArray(state[tombKey___(k)]) ? state[tombKey___(k)] : []).map(String);
+        if (!t.length) return;
+        var del = {}; t.forEach(function (x) { del[x] = 1; });
+        if (Array.isArray(state[k])) state[k] = state[k].filter(function (x) { return x && !del[String(x.id)]; });
+      });
+      return state;
+    };
+
     function unionById(localArr, remoteArr) {
       var map = new Map(), order = [];
       var add = function (x, overwrite) {
@@ -4855,14 +4901,14 @@
 
     function ensureLogState() {
       if (!state || typeof state !== 'object') return;
+      try { if (window.reapplyTombstones) window.reapplyTombstones(); } catch (e) {}
       if (!Array.isArray(state.loginLog)) state.loginLog = [];
       if (!Array.isArray(state.vehicles)) state.vehicles = [];
     }
 
     async function mergeRemote(remote) {
-      ['dispatches', 'trips', 'fuels', 'vehicles', 'sites', 'managers', 'loginLog'].forEach(function (k) {
-        if (Array.isArray(remote[k]) && remote[k].length) state[k] = unionById(state[k], remote[k]);
-      });
+      // [FIX] 톰스톤 우선 병합
+      mergeRemoteCore___(remote);
       if (remote.adminPassword) state.adminPassword = remote.adminPassword;
       var rc = remote.__cloudCfg;
       if (rc && rc.url && rc.key && cloudCfg && rc.url === cloudCfg.url) {
@@ -5063,6 +5109,7 @@
       bootApp();
     }
   </script>
+<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>
 <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>
 <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>
 <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>
