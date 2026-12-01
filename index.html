@@ -2584,6 +2584,7 @@
         if (has) el.value = cur;
         if (locked) { el.disabled = true; el.title = '소속 사업장은 입장 시 선택한 사업장으로 고정됩니다.'; }
       });
+      try { if (locked && window.enforceDispSiteLock) window.enforceDispSiteLock(); } catch (e) {}
     };
       if (state.activeTab === 'admin') state.activeTab = 'dispatch';
       saveState();
@@ -2665,7 +2666,12 @@
       const siteSel = byId('disp-site');
       const vehSel = byId('disp-vehicle');
       if (!siteSel || !vehSel) return;
-      const siteId = siteSel.value;
+      const __lock = siteLockId();
+      if (__lock && siteSel.value !== __lock) {
+        siteSel.value = __lock;
+        showToast('소속 사업장 외 사업장은 선택할 수 없습니다.', 'warning');
+      }
+      const siteId = __lock || siteSel.value;
       const siteCars = state.vehicles.filter(v => v.siteId === siteId);
       vehSel.innerHTML = siteCars.length
         ? siteCars.map(c => `<option value="${c.id}">${c.model} (${c.plate})</option>`).join('')
@@ -2683,6 +2689,11 @@
     window.selectVehicleInForm = function(carId) {
       const car = state.vehicles.find(v => v.id === carId);
       if (!car) return;
+      const __lock0 = siteLockId();
+      if (__lock0 && car.siteId !== __lock0) {
+        showToast('소속 사업장 차량만 배차할 수 있습니다.', 'warning');
+        return;
+      }
       const siteSel = byId('disp-site');
       if (siteSel) siteSel.value = car.siteId;
       state.selectedVehicleId = car.id;
@@ -2719,6 +2730,7 @@
     }
 
     window.refreshVehicleAvailabilityCards = function() {
+      try { if (window.enforceDispSiteLock) window.enforceDispSiteLock(); } catch (e) {}
       updateDispTypePreview();
       const siteId = byId('disp-site')?.value || '';
       const selectedCarId = byId('disp-vehicle')?.value || '';
@@ -2799,6 +2811,11 @@
 
       if (!car) {
         showToast('배차 가능한 차량을 선택해 주세요.', 'warning');
+        return;
+      }
+      const __lockS = siteLockId();
+      if (__lockS && car.siteId !== __lockS) {
+        showToast('소속 사업장 차량만 배차 신청할 수 있습니다.', 'error');
         return;
       }
 
@@ -3680,6 +3697,67 @@
     function isAllSite(id) { return !id || id === 'ALL' || id === 'all'; }
     function vehSiteOk(sid) { const e = effSite(); return isAllSite(e) || sid === e; }
 
+    /* ── 사업장 잠금(소속 사업장 로그인 / 관리자 사업장 지정) 판별 ── */
+    function siteLockId() {
+      if (!state.isAdmin && typeof currentUser !== 'undefined' && currentUser && currentUser.siteId
+          && (state.sites || []).some(s => s.id === currentUser.siteId)) return currentUser.siteId;
+      if (state.isAdmin && window.__scopeSiteId && (state.sites || []).some(s => s.id === window.__scopeSiteId)) return window.__scopeSiteId;
+      return '';
+    }
+    function isSiteLocked() { return !!siteLockId(); }
+
+    /* ── 잠긴 사업장이면 배차신청 폼의 사업장·차량 선택을 해당 사업장만으로 강제 ── */
+    window.enforceDispSiteLock = function () {
+      const lock = siteLockId();
+      if (!lock) return false;
+      const sName = (state.sites.find(s => s.id === lock) || {}).name || lock;
+      const cars = state.vehicles.filter(v => v.siteId === lock);
+
+      const siteSel = byId('disp-site');
+      if (siteSel) {
+        if (siteSel.options.length !== 1 || siteSel.options[0].value !== lock) {
+          siteSel.innerHTML = '<option value="' + lock + '">' + sName + '</option>';
+        }
+        if (siteSel.value !== lock) siteSel.value = lock;
+        siteSel.disabled = true;
+        siteSel.title = '소속 사업장으로 고정되어 다른 사업장은 선택할 수 없습니다.';
+      }
+
+      const vehSel = byId('disp-vehicle');
+      if (vehSel) {
+        if (vehSel.dataset.lockFor !== lock || vehSel.options.length !== Math.max(cars.length, 1)) {
+          vehSel.innerHTML = cars.length
+            ? cars.map(c => '<option value="' + c.id + '">' + c.model + ' (' + c.plate + ')</option>').join('')
+            : '<option value="">해당 사업장 차량 없음</option>';
+          vehSel.dataset.lockFor = lock;
+        }
+        if (cars.length && !cars.some(c => c.id === vehSel.value)) {
+          vehSel.value = cars[0].id;
+          state.selectedVehicleId = cars[0].id;
+        }
+        vehSel.title = '소속 사업장 차량만 선택할 수 있습니다.';
+      }
+
+      const topV = byId('top-vehicle-select');
+      if (topV && cars.length) {
+        if (topV.dataset.lockFor !== lock) {
+          topV.innerHTML = cars.map(c => '<option value="' + c.id + '">' + c.model + ' (' + c.plate + ') · ' + sName + '</option>').join('');
+          topV.dataset.lockFor = lock;
+        }
+        if (!cars.some(c => c.id === topV.value)) topV.value = cars[0].id;
+        topV.disabled = true;
+      }
+
+      const gateSel = byId('gate-site');
+      if (gateSel && gateSel.options.length > 1) {
+        gateSel.innerHTML = '<option value="' + lock + '">' + sName + '</option>';
+        gateSel.value = lock;
+      }
+
+      if (state.selectedSiteId !== lock) state.selectedSiteId = lock;
+      return true;
+    };
+
     function renderHeaderCompany() {
       const sel = byId('top-site-select');
       const siteId = sel && sel.value ? sel.value : (effSite() || 'ALL');
@@ -3789,12 +3867,17 @@
       const activeCar = state.vehicles.find(v => v.id === state.selectedVehicleId) || state.vehicles[0];
 
       if (dispSiteSel) {
+        const __lock = siteLockId();
+        const __sitesForDisp = __lock ? state.sites.filter(s => s.id === __lock) : state.sites;
         const defaultSite = activeCar ? activeCar.siteId : (state.sites[0]?.id || 'sangbuk');
-        const currentVal = dispSiteSel.value && state.sites.some(s => s.id === dispSiteSel.value)
-          ? dispSiteSel.value
-          : defaultSite;
-        dispSiteSel.innerHTML = state.sites.map(s => `<option value="${s.id}">${s.name}</option>`).join('');
-        dispSiteSel.value = currentVal;
+        const currentVal = __lock
+          ? __lock
+          : (dispSiteSel.value && state.sites.some(s => s.id === dispSiteSel.value) ? dispSiteSel.value : defaultSite);
+        dispSiteSel.innerHTML = __sitesForDisp.map(s => `<option value="${s.id}">${s.name}</option>`).join('');
+        if (__sitesForDisp.some(s => s.id === currentVal)) dispSiteSel.value = currentVal;
+        dispSiteSel.disabled = !!__lock;
+        dispSiteSel.title = __lock ? '소속 사업장으로 고정되어 다른 사업장은 선택할 수 없습니다.' : '';
+        if (__lock) { state.selectedSiteId = __lock; try { window.enforceDispSiteLock(); } catch (e) {} }
       }
 
       if (dispMgrSel) {
