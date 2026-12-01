@@ -4156,7 +4156,7 @@
       if (admDispTbody) {
         admDispTbody.innerHTML = state.dispatches.filter(d => scopedOk(d)).slice(0, 40).map(d => {
           const type = d.dispType || computeDispatchType(d.pickup, d.returnAt);
-          const canApprove = type !== '장기' || state.isLeader;
+          const canApprove = type !== '장기' || state.isLeader || state.isAdmin;
           return `
           <tr>
             <td class="py-2.5 px-2.5 whitespace-nowrap">${d.requestDate}</td>
@@ -4807,7 +4807,7 @@
         box.classList.remove('hidden');
         const cards = list.map(function (d) {
           const t = typeOf(d);
-          const canApprove = t !== '장기' || state.isLeader;
+          const canApprove = t !== '장기' || state.isLeader || state.isAdmin;
           return '<div class="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-1.5">'
             + '<div class="flex items-start justify-between gap-2">'
             + '  <div class="min-w-0"><div class="text-sm font-extrabold text-slate-900 truncate">' + (d.requester || '') + (d.dept ? ' <span class="text-[10px] text-slate-500 font-bold">' + d.dept + '</span>' : '') + '</div>'
@@ -5108,7 +5108,134 @@
     } else {
       bootApp();
     }
-  </script>
+  
+    /* =====================================================================
+       [FIX v6] ① 통합 관리자도 장기배차(24시간 초과) 승인 가능
+                 ② 팀장 모드 로그인 정상화 (중복 정의 제거 · 관리자 비번 허용)
+       ===================================================================== */
+    (function () {
+      var G = function (id) { try { return byId(id); } catch (e) { return document.getElementById(id); } };
+      var T = function (m, t) { try { showToast(m, t || 'info'); } catch (e) { } };
+      var R = function () { try { renderAll(); } catch (e) { } };
+      var S = function () { try { saveState(); } catch (e) { } };
+      var C = function (id) { try { closeModal(id); } catch (e) { } };
+
+      if (!state.leaderPassword) { state.leaderPassword = '5678'; try { S(); } catch (e) { } }
+
+      window.__pwMode = 'admin';
+
+      window.openPasswordModal = function (mode) {
+        window.__pwMode = mode === 'leader' ? 'leader' : 'admin';
+        var t = G('pw-modal-title');
+        if (t) t.textContent = window.__pwMode === 'leader' ? '팀장 모드 비밀번호 (장기 배차 승인)' : '관리자 모드 비밀번호';
+        var msel = G('pw-modal-manager');
+        if (msel) {
+          if (window.__pwMode === 'leader') {
+            msel.classList.add('hidden'); msel.innerHTML = '';
+          } else {
+            msel.classList.remove('hidden');
+            msel.innerHTML = '<option value="">— 접속자 선택 (안 고르면 전체 권한) —</option>' +
+              (state.managers || []).map(function (m) {
+                var st = (state.sites || []).filter(function (x) { return x.id === m.siteId; })[0];
+                return '<option value="' + m.id + '">' + m.name + ' · ' + (m.role || '담당') + (st ? ' [' + st.name + ']' : '') + '</option>';
+              }).join('');
+            msel.value = '';
+          }
+        }
+        var form = document.querySelector('#pw-modal form');
+        var p = form ? form.querySelector('p') : null;
+        if (p) p.innerHTML = window.__pwMode === 'leader'
+          ? '팀장 비밀번호를 입력하세요. (기본: <strong>5678</strong>)<br><span class="text-[11px]">· 통합 관리자 비밀번호로도 승인할 수 있습니다.</span>'
+          : '관리자 비밀번호를 입력하세요. (기본: <strong>1234</strong>)';
+        var sb = form ? form.querySelector('button[type="submit"]') : null;
+        if (sb) sb.textContent = window.__pwMode === 'leader' ? '팀장 접속' : '관리자 접속';
+        var inp = G('pw-modal-input'); if (inp) inp.value = '';
+        var md = G('pw-modal'); if (md) md.classList.remove('hidden');
+        setTimeout(function () { try { inp && inp.focus(); } catch (e) { } }, 40);
+      };
+
+      window.submitPasswordCheck = function (e) {
+        if (e) e.preventDefault();
+        var inp = G('pw-modal-input');
+        var entered = (inp ? inp.value : '').trim();
+        var leaderPw = state.leaderPassword || '5678';
+        var adminPw = state.adminPassword || '1234';
+
+        if (window.__pwMode === 'leader') {
+          if (entered === leaderPw || entered === adminPw) {
+            state.isLeader = true;
+            if (entered === adminPw) state.isAdmin = true;
+            S(); C('pw-modal');
+            T('팀장 모드로 접속되었습니다. 장기 배차(24시간 초과)를 승인할 수 있습니다.', 'success');
+            R();
+            try { maybeShowPendingNotify(); } catch (err) { }
+          } else {
+            T('팀장 비밀번호가 일치하지 않습니다. (기본: 5678)', 'error');
+          }
+          return;
+        }
+
+        if (entered === adminPw || entered === leaderPw) {
+          if (entered === leaderPw) { state.isLeader = true; }
+          state.isAdmin = true;
+          state.isLeader = true;              /* 통합 관리자 = 팀장 승인 권한 포함 */
+          state.activeTab = 'admin';
+          try {
+            var msel = G('pw-modal-manager');
+            var mid = msel ? msel.value : '';
+            if (mid) {
+              var mgr = (state.managers || []).filter(function (m) { return m.id === mid; })[0];
+              if (mgr && mgr.siteId && (state.sites || []).some(function (x) { return x.id === mgr.siteId; })) {
+                window.__scopeSiteId = mgr.siteId;
+                state.selectedSiteId = mgr.siteId;
+                try { localStorage.setItem('kum_scope_v1', mgr.siteId); } catch (er) { }
+              }
+            } else {
+              window.__scopeSiteId = '';
+              try { localStorage.removeItem('kum_scope_v1'); } catch (er) { }
+            }
+          } catch (er) { }
+          S(); C('pw-modal');
+          T('관리자 모드로 접속되었습니다. (장기 배차 승인 포함)', 'success');
+          R();
+          try { if (typeof syncSiteLocks === 'function') syncSiteLocks(); } catch (er) { }
+          try { maybeShowPendingNotify(); } catch (er) { }
+        } else {
+          T('비밀번호가 일치하지 않습니다. (기본: 1234)', 'error');
+        }
+      };
+
+      /* 장기배차 승인: 관리자 또는 팀장 모두 허용 */
+      window.adminApproveDispatch = function (dispId) {
+        if (!state.isAdmin && !state.isLeader) return;
+        var item = (state.dispatches || []).filter(function (d) { return d.id === dispId; })[0];
+        if (!item) return;
+        var type = item.dispType || computeDispatchType(item.pickup, item.returnAt);
+        var isAdminOnly = !!state.isAdmin && !state.isLeader;
+        item.status = 'approved';
+        item.approvedBy = (type === '장기')
+          ? (state.isLeader ? (item.manager || '팀장 승인') : '통합 관리자')
+          : (item.manager || '공장 담당자');
+        if (isAdminOnly && type === '장기') item.approvedBy = '통합 관리자';
+        item.approvedAt = new Date().toISOString().slice(0, 16).replace('T', ' ');
+        S();
+        T('[' + type + '] 배차가 승인되었습니다. (승인: ' + item.approvedBy + ')', 'success');
+        R();
+        try { if (typeof cloudOn !== 'undefined' && cloudOn && typeof cloudPush === 'function') { lastPushHash = ''; cloudPush(true).catch(function () { }); } } catch (e) { }
+        return;
+      };
+
+      /* 팀장 로그아웃 시 관리자 권한은 유지 */
+      window.logoutLeader = function () {
+        state.isLeader = !!state.isAdmin ? true : false;
+        S();
+        T(state.isAdmin ? '팀장 모드가 종료되었습니다. (통합 관리자 권한으로 승인 계속 가능)' : '팀장 모드가 잠겼습니다.', 'info');
+        R();
+      };
+    })();
+
+</script>
+<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>
 <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>
 <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>
 <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>
