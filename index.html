@@ -2411,7 +2411,7 @@
         const dayEnd = parseDateMs(dateStr + 'T23:59:59');
         const items = state.dispatches.filter(d => {
           if (effSite() !== 'ALL' && d.siteId !== effSite()) return false;
-          if (d.status === 'rejected') return false;
+          if (d.status === 'rejected' || d.status === 'cancelled') return false;
           const s = parseDateMs(d.pickup), e = parseDateMs(d.returnAt);
           if (!Number.isFinite(s) || !Number.isFinite(e)) return false;
           return s <= dayEnd && e >= dayStart;
@@ -2445,7 +2445,7 @@
       const dayStart = parseDateMs(dateStr + 'T00:00:00'), dayEnd = parseDateMs(dateStr + 'T23:59:59');
       const items = state.dispatches.filter(d => {
         if (effSite() !== 'ALL' && d.siteId !== effSite()) return false;
-        if (d.status === 'rejected') return false;
+        if (d.status === 'rejected' || d.status === 'cancelled') return false;
         const s = parseDateMs(d.pickup), e2 = parseDateMs(d.returnAt);
         if (!Number.isFinite(s) || !Number.isFinite(e2)) return false;
         return s <= dayEnd && e2 >= dayStart;
@@ -3156,6 +3156,64 @@
       renderAll();
     };
 
+    window.requestMyDispatchCancel = function(dispId) {
+      if (typeof currentUser === 'undefined' || !currentUser) return;
+      const it = (state.dispatches || []).find(d => d.id === dispId);
+      if (!it) return;
+      const mine = String(it.empNo || '') === String(currentUser.empNo) || String(it.requester || '') === String(currentUser.name);
+      if (!mine) { showToast('본인이 신청한 건만 요청할 수 있습니다.', 'warning'); return; }
+      if (it.status !== 'approved' && it.status !== 'in_use') { showToast('승인된 건에서만 취소 요청을 보낼 수 있습니다.', 'warning'); return; }
+      if (it.cancelReq) { showToast('이미 취소 요청 중입니다. 관리자 확인을 기다려 주세요.', 'info'); return; }
+      if (!confirm('이 배차의 취소를 관리자에게 요청할까요?\n[' + (it.vehicleLabel || '') + ' ' + fmtShortDt(it.pickup) + ' ~ ' + fmtShortDt(it.returnAt) + ']\n\n관리자가 승인하기 전까지는 취소되지 않습니다.')) return;
+      it.cancelReq = { at: new Date().toISOString().slice(0, 16).replace('T', ' '), by: currentUser.name, empNo: currentUser.empNo };
+      saveState();
+      try { if (typeof cloudOn !== 'undefined' && cloudOn && typeof cloudPush === 'function') cloudPush(true); } catch (e) {}
+      showToast('취소 요청이 관리자에게 전달되었습니다.', 'success');
+      renderAll();
+    };
+
+    window.adminResolveCancelReq = function(dispId, ok) {
+      if (!state.isAdmin) return;
+      const it = (state.dispatches || []).find(d => d.id === dispId);
+      if (!it || !it.cancelReq) return;
+      if (ok) {
+        it.status = 'cancelled';
+        it.cancelledAt = new Date().toISOString().slice(0, 16).replace('T', ' ');
+        it.cancelledBy = '관리자 승인(본인 ' + (it.cancelReq.by || '') + ' 요청)';
+        it.cancelReq = null;
+        showToast('취소 요청을 승인하여 배차를 취소했습니다. 차량 가용 시간이 다시 열립니다.', 'info');
+      } else {
+        it.cancelReq = null;
+        showToast('취소 요청을 거절했습니다. 배차는 유지됩니다.', 'info');
+      }
+      saveState();
+      try { if (typeof cloudOn !== 'undefined' && cloudOn && typeof cloudPush === 'function') cloudPush(true); } catch (e) {}
+      renderAll();
+    };
+
+    window.cancelMyDispatch = function(dispId) {
+      if (typeof currentUser === 'undefined' || !currentUser) return;
+      const it = (state.dispatches || []).find(d => d.id === dispId);
+      if (!it) return;
+      const mine = String(it.empNo || '') === String(currentUser.empNo) || String(it.requester || '') === String(currentUser.name);
+      const canCancel = (mine && (!it.status || it.status === 'pending')) || (mine && it.status === 'approved' && !state.isAdmin && false);
+      if (!canCancel) { showToast('본인이 신청한 승인 대기 건만 취소할 수 있습니다.', 'warning'); return; }
+      const overlapOk = !state.dispatches.some(o => o.id !== it.id && o.vehicleId === it.vehicleId && o.id !== 'x' &&
+        parseDateMs(o.pickup) <= parseDateMs(it.returnAt) && parseDateMs(o.returnAt) >= parseDateMs(it.pickup) &&
+        (o.status === 'approved' || o.status === 'in_use'));
+      const msg = overlapOk
+        ? '본인의 배차 신청을 취소할까요?\n[' + (it.vehicleLabel || '') + ' ' + fmtShortDt(it.pickup) + ' ~ ' + fmtShortDt(it.returnAt) + ']'
+        : '이 시간대에 이미 승인된 다른 배차가 있어 취소 후 재신청이 제한될 수 있습니다. 그래도 취소할까요?\n[' + (it.vehicleLabel || '') + ' ' + fmtShortDt(it.pickup) + ' ~ ' + fmtShortDt(it.returnAt) + ']';
+      if (!confirm(msg)) return;
+      it.status = 'cancelled';
+      it.cancelledAt = new Date().toISOString().slice(0, 16).replace('T', ' ');
+      it.cancelledBy = '본인(' + currentUser.name + ')';
+      saveState();
+      try { if (typeof cloudOn !== 'undefined' && cloudOn && typeof cloudPush === 'function') cloudPush(true); } catch (e) {}
+      showToast('배차 신청이 취소되었습니다.', 'info');
+      renderAll();
+    };
+
     window.adminDeleteDispatch = function(dispId) {
       if (!state.isAdmin) return;
       markDeleted('dispatches', dispId);
@@ -3790,7 +3848,19 @@
           : `<span class="px-1.5 py-0.5 rounded bg-sky-100 text-sky-700 font-extrabold text-[10px]">단기</span>`;
         const statusBadge = d.status === 'pending'
           ? `<span class="px-1.5 py-0.5 rounded bg-amber-400 text-amber-950 font-extrabold text-[10px]">승인대기</span>`
+          : d.status === 'cancelled'
+          ? `<span class="px-1.5 py-0.5 rounded bg-slate-300 text-slate-700 font-extrabold text-[10px]">취소됨</span>`
           : '';
+        const isMine = typeof currentUser !== 'undefined' && currentUser &&
+          (String(d.empNo || '') === String(currentUser.empNo) || String(d.requester || '') === String(currentUser.name));
+        let myCancelBtn = '';
+        if (isMine && (!d.status || d.status === 'pending')) {
+          myCancelBtn = `<button type="button" onclick="cancelMyDispatch('${d.id}')" class="px-1.5 py-0.5 rounded bg-amber-100 hover:bg-amber-200 text-amber-800 text-[10px] font-bold">신청취소</button>`;
+        } else if (isMine && (d.status === 'approved' || d.status === 'in_use')) {
+          myCancelBtn = d.cancelReq
+            ? `<span class="px-1.5 py-0.5 rounded bg-orange-200 text-orange-800 text-[10px] font-extrabold">취소요청중</span>`
+            : `<button type="button" onclick="requestMyDispatchCancel('${d.id}')" class="px-1.5 py-0.5 rounded bg-orange-100 hover:bg-orange-200 text-orange-800 text-[10px] font-bold">취소요청</button>`;
+        }
 
         return `
           <tr class="hover:bg-slate-50/90 align-top">
@@ -3815,6 +3885,7 @@
             <td class="py-2.5 px-2.5">
               <div class="text-slate-600 text-[11px]">${d.remark || '-'}</div>
               <div class="flex items-center gap-1 mt-1">
+                ${myCancelBtn}
                 ${state.isAdmin ? `<button type="button" onclick="adminToggleReturn('${d.id}')" class="px-1.5 py-0.5 rounded bg-slate-200 hover:bg-slate-300 text-slate-800 text-[10px] font-bold">반납전환</button>
                 <button type="button" onclick="adminDeleteDispatch('${d.id}')" class="px-1.5 py-0.5 rounded bg-rose-100 hover:bg-rose-200 text-rose-700 text-[10px] font-bold">삭제</button>` : ''}
               </div>
@@ -3939,20 +4010,21 @@
     function updatePendingAlerts() {
       const pendings = state.dispatches.filter(d => scopedOk(d) &&  d.status === 'pending');
       const dupPendings = pendings.filter(d => dispatchHasTimeOverlap(d));
-      const hasAny = pendings.length > 0;
+      const cReqs = state.dispatches.filter(d => scopedOk(d) && d.cancelReq && (d.status === 'approved' || d.status === 'in_use'));
+      const hasAny = pendings.length > 0 || cReqs.length > 0;
 
       const topBadge = byId('pending-badge-top');
       const topText = byId('pending-badge-top-text');
       if (topBadge && topText) {
         topBadge.classList.toggle('hidden', !((state.isAdmin || state.isLeader) && hasAny));
-        topText.textContent = `승인 대기 ${pendings.length}건${dupPendings.length ? ` · 시간중복 ${dupPendings.length}건` : ''}`;
+        topText.textContent = `승인 대기 ${pendings.length}건${dupPendings.length ? ` · 시간중복 ${dupPendings.length}건` : ''}${cReqs.length ? ` · 취소요청 ${cReqs.length}건` : ''}`;
       }
 
       const admBadge = byId('admin-pending-badge');
       const admText = byId('admin-pending-badge-text');
       if (admBadge && admText) {
         admBadge.classList.toggle('hidden', !hasAny);
-        admText.textContent = `승인 대기 ${pendings.length}건${dupPendings.length ? ` · 시간중복 ${dupPendings.length}건` : ''}`;
+        admText.textContent = `승인 대기 ${pendings.length}건${dupPendings.length ? ` · 시간중복 ${dupPendings.length}건` : ''}${cReqs.length ? ` · 취소요청 ${cReqs.length}건` : ''}`;
       }
 
       const banner = byId('admin-pending-banner');
@@ -4020,7 +4092,11 @@
             <td class="py-2.5 px-2.5 whitespace-nowrap space-x-1">
               ${d.status === 'pending'
                 ? `<button type="button" onclick="adminApproveDispatch('${d.id}')" class="px-2 py-1 rounded ${canApprove ? 'bg-blue-600 hover:bg-blue-700' : 'bg-slate-300 text-slate-600'} text-white font-bold text-[11px]">승인(${type === '장기' ? '팀장' : '담당자'})</button>`
-                : `<span class="text-[11px] font-bold text-slate-400">${d.status === 'returned' ? '반납완료' : '승인됨'}</span>`}
+                : (d.cancelReq && (d.status === 'approved' || d.status === 'in_use'))
+                ? `<span class="px-1.5 py-0.5 rounded bg-orange-500 text-white font-extrabold text-[10px]">취소요청</span><span class="text-[10px] text-slate-500">${d.cancelReq.by || ''}</span>
+                <button type="button" onclick="adminResolveCancelReq('${d.id}', true)" class="px-2 py-1 rounded bg-rose-600 hover:bg-rose-700 text-white font-bold text-[11px]">취소확정</button>
+                <button type="button" onclick="adminResolveCancelReq('${d.id}', false)" class="px-2 py-1 rounded bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold text-[11px]">요청거절</button>`
+                : `<span class="text-[11px] font-bold text-slate-400">${d.status === 'returned' ? '반납완료' : d.status === 'cancelled' ? '취소됨' : '승인됨'}</span>`}
               <button type="button" onclick="adminDeleteDispatch('${d.id}')" class="px-2 py-1 rounded bg-rose-100 hover:bg-rose-200 text-rose-700 font-bold text-[11px]">삭제</button>
             </td>
           </tr>
