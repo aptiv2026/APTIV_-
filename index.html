@@ -3677,6 +3677,8 @@
       return state.selectedSiteId;
     }
     function scopedOk(d) { return !window.__scopeSiteId || d.siteId === window.__scopeSiteId; }
+    function isAllSite(id) { return !id || id === 'ALL' || id === 'all'; }
+    function vehSiteOk(sid) { const e = effSite(); return isAllSite(e) || sid === e; }
 
     function renderHeaderCompany() {
       const sel = byId('top-site-select');
@@ -3743,7 +3745,7 @@
       const unreturnedCount = state.dispatches.filter(d => {
         if (d.returned !== 'N' || d.status === 'rejected') return false;
         if (effSite() === 'ALL') return true;
-        return d.siteId === effSite();
+        return vehSiteOk(d.siteId);
       }).length;
 
       if (byId('kpi-site-cars')) byId('kpi-site-cars').textContent = `${scopedCars.length}대`;
@@ -4131,9 +4133,13 @@
 
       const admVehTbody = byId('adm-vehicles-tbody');
       if (admVehTbody) {
-        admVehTbody.innerHTML = state.vehicles.filter(v => v.siteId === effSite()).map(v => `
+        const __vSite = effSite();
+        const __vAll = isAllSite(__vSite);
+        const __vRows = state.vehicles.filter(v => __vAll || v.siteId === __vSite);
+        const __emptyRow = `<tr><td colspan="7" class="py-6 px-3 text-center text-slate-400 font-bold">등록된 법인차량이 없습니다${__vAll ? ' · 아래 \'차량 등록\'에서 추가하세요' : ' · ' + ((state.sites.find(x => x.id === __vSite) || {}).name || '선택 사업장') + '에 등록된 차량이 없습니다'}</td></tr>`;
+        admVehTbody.innerHTML = (__vRows.length ? '' : __emptyRow) + __vRows.map(v => `
           <tr>
-            <td class="py-2.5 px-3 font-bold text-slate-700">${v.siteName}</td>
+            <td class="py-2.5 px-3 font-bold text-slate-700">${v.siteName || (state.sites.find(x => x.id === v.siteId) || {}).name || v.siteId}</td>
             <td class="py-2.5 px-3 font-extrabold text-slate-900">${v.model}</td>
             <td class="py-2.5 px-3 font-mono font-extrabold text-blue-700">${v.plate}</td>
             <td class="py-2.5 px-3">${v.fuelType}</td>
