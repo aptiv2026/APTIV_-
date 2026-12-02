@@ -4249,7 +4249,9 @@
       if (byId('fuel-form-car-label')) byId('fuel-form-car-label').textContent = car.plate;
 
       const activeTrip = state.trips.find(t => t.id === car.activeTripId && t.status === 'in_use');
-      const matchedDisp = state.dispatches.find(d => d.vehicleId === car.id && d.returned === 'N' && d.status !== 'rejected');
+      const matchedDisp = (state.dispatches || []).filter(d => d.vehicleId === car.id && d.returned === 'N'
+          && d.status !== 'rejected' && d.status !== 'returned' && d.status !== 'cancelled')
+        .sort((a, b) => ((b.status === 'approved' || b.status === 'in_use') ? 1 : 0) - ((a.status === 'approved' || a.status === 'in_use') ? 1 : 0))[0];
 
       const badge = byId('qr-active-status-badge');
       const summary = byId('qr-active-dispatch-summary');
@@ -4921,38 +4923,43 @@
     })();
     /* ===== SYNC-FIX v3 끝 ===== */
 
-    /* ===== APPROVAL-GATE v1 (2026-11-30) : 관리자 승인 전 배차불러오기·출발등록 차단 ===== */
+    /* ===== APPROVAL-GATE v2 (2026-12-02) : 관리자 승인 전 배차불러오기·출발등록 완전 차단 ===== */
     (function () {
       const ORIG_AUTOFILL = window.autofillDepartureFromDispatch;
       const ORIG_SUBMIT = window.submitDepartureLog;
       const ORIG_RENDER = renderAll;
 
-      function gateList(carId) {
+      function isDead(d) {
+        return d.status === 'rejected' || d.status === 'returned' || d.status === 'cancelled';
+      }
+      // 해당 차량의 살아있는(반납 전) 배차
+      function liveList(carId) {
         return (state.dispatches || []).filter(function (d) {
-          return d.vehicleId === carId && d.returned === 'N' && d.status !== 'rejected' && d.status !== 'returned';
+          return d && d.vehicleId === carId && d.returned === 'N' && !isDead(d);
         });
       }
-      function gateInfo(carId) {
-        const l = gateList(carId);
-        return {
-          pend: l.find(function (d) { return d.status === 'pending'; }) || null,
-          appr: l.find(function (d) { return d.status === 'approved' || d.status === 'in_use'; }) || null
-        };
-      }
-      function gateBlocked(car) {
-        if (!car) return false;
-        if (state.isAdmin || state.isLeader) return false;
-        const g = gateInfo(car.id);
-        return !!(g.pend && !g.appr);
-      }
+      function isPending(d) { return !d.status || d.status === 'pending'; }
+      function isApproved(d) { return d.status === 'approved' || d.status === 'in_use'; }
+      function pendingOf(carId) { return liveList(carId).filter(isPending)[0] || null; }
+      function approvedOf(carId) { return liveList(carId).filter(isApproved)[0] || null; }
+      function isStaff() { return !!(state.isAdmin || state.isLeader); }
       function fmtDt(s) { return s ? String(s).replace('T', ' ').slice(5, 16) : ''; }
 
+      function blockedByApproval(car) {
+        if (!car || isStaff()) return false;
+        const p = pendingOf(car.id);
+        if (!p) return false;
+        return !approvedOf(car.id);   // 승인된 건이 하나도 없으면 이 차량은 승인 전 상태
+      }
+
+      // 승인 대기 / 승인 완료 안내 배너
       window.dispatchApprovalGate = function () {
         try {
           const car = state.vehicles.find(function (v) { return v.id === state.selectedVehicleId; }) || state.vehicles[0];
           const panel = byId('qr-departure-panel');
           if (!car || !panel) return;
-          const g = gateInfo(car.id);
+          const pend = pendingOf(car.id);
+          const appr = approvedOf(car.id);
           let box = byId('qr-approval-gate');
           if (!box) {
             box = document.createElement('div');
@@ -4961,50 +4968,74 @@
             if (form && form.parentNode === panel) panel.insertBefore(box, form);
             else panel.insertBefore(box, panel.firstChild);
           }
-          const blocked = gateBlocked(car);
-          if (g.pend && !g.appr) {
-            const who = g.pend.requester || '신청자';
-            box.className = 'rounded-2xl border-2 p-3.5 text-xs font-bold leading-relaxed ' + (blocked
-              ? 'bg-amber-50 border-amber-400 text-amber-950'
-              : 'bg-sky-50 border-sky-300 text-sky-900');
-            box.innerHTML = '<div class="text-sm font-extrabold mb-1">🔒 승인 대기 중' + (blocked ? '' : ' · 관리자 모드') + '</div>'
-              + '<div><b>' + who + '</b>님의 배차 신청(' + (g.pend.vehicleLabel || '') + ')</div>'
-              + '<div class="mt-1">수령 ' + fmtDt(g.pend.pickup) + ' ~ 반납 ' + fmtDt(g.pend.returnAt) + '</div>'
-              + '<div class="mt-1.5 text-[11px]">' + (blocked
-                ? '관리자(공장 담당자·상위 팀장) 승인 후 <b>배차 불러오기</b>와 <b>출발 전 운행기록</b> 작성이 열립니다.'
-                : '관리자 권한으로 접속 중입니다. [관리자 관제 → 배차 승인]에서 승인하거나 바로 출발 등록할 수 있습니다.') + '</div>';
+          const blocked = blockedByApproval(car);
+          if (pend && blocked) {
+            box.className = 'rounded-2xl border-2 p-3.5 text-xs font-bold leading-relaxed bg-amber-50 border-amber-400 text-amber-950';
+            box.innerHTML = '<div class="text-sm font-extrabold mb-1">🔒 승인 대기 중 — 출발 등록 불가</div>'
+              + '<div><b>' + (pend.requester || '신청자') + '</b>님의 배차 신청(' + (pend.vehicleLabel || '') + ')</div>'
+              + '<div class="mt-1">수령 ' + fmtDt(pend.pickup) + ' ~ 반납 ' + fmtDt(pend.returnAt) + ' · ' + (pend.approvalTrack || '공장 담당자 승인') + '</div>'
+              + '<div class="mt-1.5 text-[11px]">관리자(공장 담당자·상위 팀장)가 <b>승인</b>해야 <b>배차 불러오기</b>와 <b>출발 전 운행기록</b> 작성이 열립니다.</div>';
             box.classList.remove('hidden');
-          } else if (g.appr) {
+          } else if (pend && appr) {
+            box.className = 'rounded-2xl border-2 p-3 text-[11px] font-bold leading-relaxed bg-amber-50 border-amber-300 text-amber-900';
+            box.innerHTML = 'ℹ️ <b>' + (pend.requester || '신청자') + '</b>님의 승인 대기 건이 따로 있습니다. '
+              + '이 차량은 <b>승인된 배차(' + (appr.requester || '') + ')</b>로만 출발 등록할 수 있습니다.';
+            box.classList.remove('hidden');
+          } else if (appr) {
             box.className = 'rounded-2xl border-2 border-emerald-300 bg-emerald-50 p-3 text-[11px] font-bold text-emerald-900';
-            box.innerHTML = '✅ <b>승인 완료</b> · ' + (g.appr.requester || '') + ' · ' + (g.appr.approvedBy || '담당자')
-              + (g.appr.approvedAt ? ' (' + fmtDt(g.appr.approvedAt) + ')' : '') + ' — 배차 불러오기 후 출발 등록하세요.';
+            box.innerHTML = '✅ <b>승인 완료</b> · ' + (appr.requester || '') + ' · ' + (appr.approvedBy || '담당자')
+              + (appr.approvedAt ? ' (' + fmtDt(appr.approvedAt) + ')' : '') + ' — 배차 불러오기 후 출발 등록하세요.';
             box.classList.remove('hidden');
           } else {
             box.classList.add('hidden');
             box.innerHTML = '';
           }
           const loadBox = byId('qr-load-dispatch-box');
-          if (loadBox && blocked) loadBox.classList.add('hidden');
+          if (loadBox) {
+            const canLoad = isStaff() || !!approvedOf(car.id);
+            loadBox.classList.toggle('hidden', !canLoad);
+          }
         } catch (e) {}
       };
 
+      // 1) 배차 불러오기: 승인된 건만 불러온다 (대기 건은 차단)
       window.autofillDepartureFromDispatch = function () {
         const car = state.vehicles.find(function (v) { return v.id === state.selectedVehicleId; });
-        if (car && gateBlocked(car)) {
-          const g = gateInfo(car.id);
-          showToast('승인 대기 중인 배차입니다. 관리자 승인(' + ((g.pend && g.pend.approvalTrack) || '담당자 승인') + ') 후 불러올 수 있습니다.', 'error');
+        if (!car) return;
+        const appr = approvedOf(car.id);
+        const pend = pendingOf(car.id);
+        if (!isStaff() && !appr && pend) {
+          showToast('승인 대기 중인 배차입니다. 관리자 승인(' + (pend.approvalTrack || '담당자 승인') + ') 후 불러올 수 있습니다.', 'error');
           window.dispatchApprovalGate();
           return;
         }
-        return ORIG_AUTOFILL.apply(this, arguments);
+        const target = isStaff() ? (appr || pend) : appr;
+        if (!target) { showToast('불러올 승인된 배차가 없습니다.', 'warning'); return; }
+        if (byId('dep-driver')) byId('dep-driver').value = target.requester;
+        if (byId('dep-dept')) { byId('dep-dept').value = target.dept || ''; setDepDeptLocked(!!target.dept); }
+        if (byId('dep-destination')) byId('dep-destination').value = target.destination || target.purpose || '';
+        if (byId('dep-purpose')) byId('dep-purpose').value = target.purpose || '';
+        if (byId('dep-linked-dispatch-id')) byId('dep-linked-dispatch-id').value = target.id;
+        if (byId('dep-start-odo') && !byId('dep-start-odo').value) byId('dep-start-odo').value = car.odometer || 0;
+        showToast('[' + (target.requester || '') + ']님의 승인된 배차 정보를 불러왔습니다.', 'info');
       };
 
+      // 2) 출발 등록: 연결된 배차가 승인 상태여야만 통과
       window.submitDepartureLog = function (e) {
         const car = state.vehicles.find(function (v) { return v.id === state.selectedVehicleId; });
-        if (car && gateBlocked(car)) {
+        if (!car) return ORIG_SUBMIT.apply(this, arguments);
+        const linkedId = byId('dep-linked-dispatch-id') ? byId('dep-linked-dispatch-id').value : '';
+        const linked = linkedId ? (state.dispatches || []).find(function (d) { return d.id === linkedId; }) : null;
+        const pend = pendingOf(car.id);
+        const appr = approvedOf(car.id);
+        let reason = '';
+        if (!isStaff()) {
+          if (linked && isPending(linked)) reason = '연결된 배차가 아직 승인 대기 중입니다.';
+          else if (!linked && !appr && pend) reason = (pend.requester || '신청자') + '님의 배차가 아직 승인 대기 중입니다.';
+        }
+        if (reason) {
           if (e) e.preventDefault();
-          const g = gateInfo(car.id);
-          showToast('출발 등록 불가 — ' + ((g.pend && g.pend.requester) || '신청자') + '님의 배차가 아직 승인 대기 중입니다.', 'error');
+          showToast('출발 등록 불가 — ' + reason + ' 관리자 승인 후 다시 시도해 주세요.', 'error');
           window.dispatchApprovalGate();
           return;
         }
@@ -5017,9 +5048,9 @@
         return r;
       };
       setTimeout(function () { try { window.dispatchApprovalGate(); } catch (e) {} }, 400);
-      console.log('[APPROVAL-GATE v1] 적용됨 — 승인 전 배차불러오기/출발등록 차단');
+      console.log('[APPROVAL-GATE v2] 적용됨 — 승인 전 배차불러오기/출발등록 완전 차단');
     })();
-    /* ===== APPROVAL-GATE v1 끝 ===== */
+    /* ===== APPROVAL-GATE v2 끝 ===== */
 
     /* ===== ADMIN-APPROVE-UI v1 (2026-11-30) : 승인 대기 전용 목록 + 맨 위 정렬 ===== */
     (function () {
