@@ -1008,6 +1008,7 @@
         <div id="admin-sub-dispatches" class="space-y-5">
           <div class="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-sm space-y-3">
             <h3 class="text-base font-extrabold text-slate-900">배차 신청 관리 (승인 · 반납 Y/N · 수정 · 삭제)</h3>
+            <div id="adm-dispatch-meta" class="text-[11px] text-slate-500 font-bold -mt-1"></div>
             <div class="overflow-x-auto">
               <table class="w-full text-left border-collapse text-xs">
                 <thead>
@@ -1019,7 +1020,7 @@
                     <th class="py-2.5 px-2.5 font-extrabold">출장 목적/목적지</th>
                     <th class="py-2.5 px-2.5 font-extrabold">담당자</th>
                     <th class="py-2.5 px-2.5 font-extrabold text-center">준수동의</th>
-                    <th class="py-2.5 px-2.5 font-extrabold text-center">반납(Y/N)</th>
+                    <th class="py-2.5 px-2.5 font-extrabold text-center" id="adm-return-filter-cell">반납(Y/N)</th>
                     <th class="py-2.5 px-2.5 font-extrabold">관리</th>
                   </tr>
                 </thead>
@@ -3831,7 +3832,7 @@
     // =====================================================================
     function generateAiFleetReply(question) {
       const q = String(question || '').toLowerCase();
-      const unreturned = state.dispatches.filter(d => d.returned === 'N' && d.status !== 'rejected');
+      const unreturned = state.dispatches.filter(d => d.returned === 'N' && !['rejected', 'pending', 'cancelled'].includes(d.status));
       const totalTripKm = state.trips.reduce((acc, t) => acc + Number(t.distance || 0), 0);
       const totalFuelWon = state.fuels.reduce((acc, f) => acc + Number(f.amount || 0), 0);
 
@@ -4062,7 +4063,7 @@
       const availCount = scopedCars.filter(v => v.status !== 'in_use').length;
       const drivingCount = scopedCars.filter(v => v.status === 'in_use').length;
       const unreturnedCount = state.dispatches.filter(d => {
-        if (d.returned !== 'N' || d.status === 'rejected') return false;
+        if (d.returned !== 'N' || ['rejected', 'pending', 'cancelled'].includes(d.status)) return false;
         if (effSite() === 'ALL') return true;
         return vehSiteOk(d.siteId);
       }).length;
@@ -4389,6 +4390,12 @@
       }
     }
 
+    /* 반납(Y/N) 소팅 필터 — 관리자 배차 관리 표 머리글 버튼에서 호출 */
+    function setAdmReturnFilter(f) {
+      window.__admReturnFilter = (f === 'Y' || f === 'N') ? f : null;
+      try { renderAdminTab(); } catch (e) { try { renderAll(); } catch (e2) {} }
+    }
+
     function renderAdminTab() {
       const gate = byId('admin-gate-box');
       const consoleBox = byId('admin-console-box');
@@ -4415,7 +4422,31 @@
 
       const admDispTbody = byId('admin-dispatch-tbody');
       if (admDispTbody) {
-        admDispTbody.innerHTML = state.dispatches.filter(d => scopedOk(d)).slice(0, 40).map(d => {
+        /* 반납 Y/N 필터: 머리글의 Y/N 버튼으로 소팅(필터링) */
+        const rf = window.__admReturnFilter;
+        const scopedDispatches = state.dispatches.filter(d => scopedOk(d));
+        const shownDispatches = (rf === 'Y' || rf === 'N')
+          ? scopedDispatches.filter(d => d.returned === rf)
+          : scopedDispatches;
+        const meta = byId('adm-dispatch-meta');
+        if (meta) {
+          const nCount = scopedDispatches.filter(d => d.returned === 'N').length;
+          meta.textContent = `전체 ${scopedDispatches.length}건 중 ${shownDispatches.length}건 표시 · 미반납(N) ${nCount}건`
+            + (rf ? ` · [${rf}] 필터 적용중` : '');
+        }
+        const rfCell = byId('adm-return-filter-cell');
+        if (rfCell) {
+          const fBtn = (val, label) => {
+            const on = rf === val;
+            const cls = on
+              ? (val === 'N' ? 'bg-amber-600 text-white border-amber-600' : 'bg-emerald-600 text-white border-emerald-600')
+              : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100';
+            const arg = val === null ? 'null' : `'${val}'`;
+            return `<button type="button" onclick="setAdmReturnFilter(${arg})" class="ml-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${cls}">${label}</button>`;
+          };
+          rfCell.innerHTML = `반납${fBtn('Y', 'Y')}${fBtn('N', 'N')}${(rf === 'Y' || rf === 'N') ? fBtn(null, '전체') : ''}`;
+        }
+        admDispTbody.innerHTML = shownDispatches.map(d => {
           const type = d.dispType || computeDispatchType(d.pickup, d.returnAt);
           const canApprove = type !== '장기' || state.isLeader || state.isAdmin;
           return `
@@ -5625,6 +5656,7 @@
       else window.addEventListener('DOMContentLoaded', function () { setTimeout(autoStart, 60); });
     })();
   </script>
+<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>
 <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>
 </body>
 </html>
