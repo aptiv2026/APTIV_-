@@ -3735,6 +3735,31 @@
       renderAll();
     };
 
+    /* 운행중(in_use) 기록 즉시 마감 — 계기판 그대로 거리 0km 처리, 연동 배차는 반납(Y) 자동 처리 */
+    window.forceCompleteTrip = function(tripId) {
+      if (!state.isAdmin) return;
+      const trip = state.trips.find(t => t.id === tripId);
+      if (!trip) return;
+      if (trip.status !== 'in_use') { showToast('이미 마감된 운행 기록입니다.', 'warning'); return; }
+      const car = state.vehicles.find(v => v.id === trip.vehicleId);
+      const endOdo = trip.startOdo ?? (car ? car.odometer : 0);
+      trip.endOdo = endOdo;
+      trip.distance = 0;
+      trip.endTime = `${trip.date} ${new Date().toTimeString().slice(0, 5)}`;
+      trip.status = 'completed';
+      if (car && car.activeTripId === trip.id) {
+        car.status = 'available';
+        car.activeTripId = null;
+        car.odometer = endOdo;
+      }
+      const disp = state.dispatches.find(d => d.id === trip.linkedDispatchId) ||
+                   state.dispatches.find(d => d.vehicleId === trip.vehicleId && d.returned === 'N' && d.status !== 'rejected');
+      if (disp) { disp.returned = 'Y'; disp.status = 'returned'; }
+      saveState();
+      showToast(`[${trip.plate}] ${trip.driver}님 운행 기록을 마감했습니다. (연동 배차 반납 Y 처리)`, 'success');
+      renderAll();
+    };
+
     window.deleteFuelRecord = function(fuelId) {
       if (!state.isAdmin) return;
       markDeleted('fuels', fuelId);
@@ -4568,10 +4593,15 @@
 
       const admTripsTbody = byId('adm-trips-tbody');
       if (admTripsTbody) {
-        admTripsTbody.innerHTML = state.trips.length
-          ? state.trips.slice(0, 30).map(t => `
-              <tr>
-                <td class="py-2 px-2.5 whitespace-nowrap">${t.date}</td>
+        /* 운행중(in_use) 기록을 맨 위로 정렬해 바로 마감·삭제할 수 있게 함 */
+        const tripsSorted = [...state.trips].sort((a, b) => (a.status === 'in_use' ? 0 : 1) - (b.status === 'in_use' ? 0 : 1));
+        admTripsTbody.innerHTML = tripsSorted.length
+          ? tripsSorted.slice(0, 50).map(t => {
+              const isLive = t.status === 'in_use';
+              return `
+              <tr class="${isLive ? 'bg-blue-50' : ''}">
+                <td class="py-2 px-2.5 whitespace-nowrap">${t.date}
+                  ${isLive ? '<span class="inline-block ml-1 px-1.5 py-0.5 rounded bg-blue-600 text-white text-[10px] font-extrabold">운행중</span>' : ''}</td>
                 <td class="py-2 px-2.5 font-bold whitespace-nowrap">${t.plate}</td>
                 <td class="py-2 px-2.5">${t.dept || '-'} / <strong>${t.driver}</strong></td>
                 <td class="py-2 px-2.5">${t.origin} → ${t.destination}</td>
@@ -4581,11 +4611,12 @@
                     ${t.usageType === 'commute' ? '⑧ 출·퇴근' : '⑨ 일반업무'}
                   </button>
                 </td>
-                <td class="py-2 px-2.5 text-center">
+                <td class="py-2 px-2.5 text-center whitespace-nowrap space-x-1">
+                  ${isLive ? `<button type="button" onclick="forceCompleteTrip('${t.id}')" class="px-2 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white font-bold text-[11px]">마감</button>` : ''}
                   <button type="button" onclick="deleteTripRecord('${t.id}')" class="px-2 py-1 rounded bg-rose-100 hover:bg-rose-200 text-rose-700 font-bold text-[11px]">삭제</button>
                 </td>
               </tr>
-            `).join('')
+            `;}).join('')
           : `<tr><td colspan="7" class="py-6 text-center text-slate-400">운행 기록이 없습니다.</td></tr>`;
       }
 
