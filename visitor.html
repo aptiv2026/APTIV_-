@@ -709,6 +709,7 @@ details.proc[open] .proc-ic{background:#FF6A00;color:#fff}
       <p class="eyebrow">VISITOR ACCESS MANAGEMENT</p>
       <h1>방문 신청부터 퇴실까지<br>한 번에 관리합니다</h1>
       <p class="hero-desc">접견자 승인 → 1회용 QR 발급 → 보안서약·안전교육 → 체크인·체크아웃. 6개 사업장의 외부인 출입 기록을 한 곳에서 관리하세요.</p>
+        <div id="ctxSite" style="display:none;align-items:center;gap:6px;margin-top:12px;padding:7px 14px;border-radius:999px;background:#eaf5fd;color:#0b2a5b;font-size:12.5px;font-weight:700;width:fit-content"></div>
       <div class="hero-cta">
         <button class="btn primary lg" data-nav="apply"><svg><use href="#ic-write"/></svg>방문신청서 작성</button>
         <button class="btn lg" data-nav="lookup"><svg><use href="#ic-qr"/></svg>내 QR 조회</button>
@@ -5327,6 +5328,19 @@ function openManual() { openModal('manualModal'); }
 /* ============================================================
    부트스트랩
    ============================================================ */
+function applySiteContext() {
+  let sid = '';
+  try { sid = localStorage.getItem('vms_ctx_site') || ''; } catch (_) {}
+  if (!sid || !BOOT.sites.some(s => s.id === sid)) return;
+  const name = siteName(sid);
+  const el = $('#ctxSite');
+  if (el) {
+    el.style.display = 'inline-flex';
+    el.innerHTML = '📍 현재 접속 사업장: <b>' + esc(name) + '</b>';
+  }
+  const sel = $('#a-site'); if (sel) sel.value = sid;
+  const qrSel = $('#qr-site'); if (qrSel) qrSel.value = sid;
+}
 async function boot() {
   try { if (window.vmsCloudPull) await window.vmsCloudPull(true); } catch (_) {}
   try {
@@ -5373,7 +5387,11 @@ async function boot() {
   $('#sigCanvas').style.display = 'none';
   /* 파라미터 */
   const p = new URLSearchParams(location.search);
-  if (p.get('plant') && BOOT.sites.some(s => s.id === p.get('plant'))) $('#a-site').value = p.get('plant');
+  if (p.get('plant') && BOOT.sites.some(s => s.id === p.get('plant'))) {
+    $('#a-site').value = p.get('plant');
+    try { localStorage.setItem('vms_ctx_site', p.get('plant')); } catch (_) {}
+  }
+  applySiteContext();
   const v = (location.hash || '#home').slice(1);
   render(['home', 'apply', 'lookup', 'kiosk', 'admin'].includes(v) ? v : 'home');
   const q = p.get('q');
