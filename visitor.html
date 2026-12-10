@@ -390,19 +390,35 @@ body.visitor-mode .wrap{padding:0 18px}
     <div class="pagehead">
       <p class="eyebrow">VISITOR & DELIVERY APPLICATION</p>
       <h1>외부 방문 · 납품 차량 접수</h1>
-      <p>방문 유형을 선택해 주세요. 등록된 납품 차량은 차량번호 조회만으로 <b>2단계 빠른 접수</b>가 가능합니다.</p>
+      <p>해당하는 방문 유형을 선택해 주세요. 사전 방문 신청자는 등록된 <b>1회 출입용 번호</b>로 바로 출입 인증이 가능합니다.</p>
       <div id="plantBanner" style="display:none;margin-top:12px;padding:13px 16px;border-radius:12px;background:var(--accent-soft);border:1.5px solid var(--accent);color:#B04A00;font-weight:800;font-size:13.5px">📍 <span id="plantBannerName"></span> 정문 경비실 QR로 접속하셨습니다 — 아래에서 간편하게 접수해 주세요.</div>
     </div>
 
-    <div class="vtype" id="vtypeBox">
+    <div class="vtype" id="vtypeBox" style="grid-template-columns:1fr">
       <button type="button" class="vt on" data-vtype="delivery" onclick="switchApplyType('delivery')">
         <span style="font-size:26px">🚚</span>
-        <div><b>납품 · 수시 방문 (차량)</b><em>도착 즉시 접수 → 경비실 현장 확인 후 바로 입문</em></div>
+        <div><b>1. 납품 · 수시 방문 (차량)</b><em>도착 즉시 접수 → 경비실 현장 확인 후 바로 입문</em></div>
       </button>
       <button type="button" class="vt" data-vtype="reserve" onclick="switchApplyType('reserve')">
         <span style="font-size:26px">📋</span>
-        <div><b>외부인 일반 방문 신청</b><em>접견자 사전 예약이 없는 경우 직접 신청</em></div>
+        <div><b>2. 현장 방문 신청</b><em>사전 예약 없이 현장에서 방문 신청 (경비실 승인 후 출입)</em></div>
       </button>
+      <button type="button" class="vt" data-vtype="prepass" onclick="switchApplyType('prepass')">
+        <span style="font-size:26px">🎫</span>
+        <div><b>3. 사전 방문 신청자 (출입번호 입력)</b><em>담당 임직원에게 받은 1회 출입용 번호로 바로 출입 인증</em></div>
+      </button>
+    </div>
+
+    <div id="formPrepassBox" class="card hidden">
+      <div style="text-align:center;padding:10px 0">
+        <div style="font-size:40px">🎫</div>
+        <h2 style="font-size:1.3rem;font-weight:800;margin-top:6px">1회 출입용 번호 입력</h2>
+        <p class="mini" style="margin-top:6px">사전 방문 승인 후 담당 임직원에게 받은 6자리 출입용 번호를 입력해 주세요.</p>
+        <input id="pp-pass" class="biginput" inputmode="numeric" maxlength="6" placeholder="예: 482913" style="margin-top:16px;max-width:320px;margin-left:auto;margin-right:auto" onkeydown="if(event.key==='Enter')verifyPrepass()">
+        <button class="btn primary" style="width:100%;max-width:320px;margin-top:14px;padding:18px;font-size:17px" onclick="verifyPrepass()">출입 인증하기</button>
+        <p class="mini" style="margin-top:12px">번호를 모르시면 담당 임직원에게 문의해 주세요.</p>
+      </div>
+      <div id="ppResult" style="margin-top:16px"></div>
     </div>
 
     <div id="formDeliveryBox" class="card">
@@ -808,6 +824,14 @@ function renderView() {
   if (v === 'emp') renderEmpPortal();
   if (v === 'admin') renderAdmin();
   if (v === 'kiosk') renderKiosk();
+  if (!window._admPoll) {
+    window._admPoll = setInterval(() => {
+      if (!ADM.on || VIEW !== 'admin' && (location.hash || '#home').slice(1) !== 'admin') return;
+      DB = loadDB();
+      renderAdmin();
+      if (ADM.tab === 'lookup' && $('#al-no') && $('#al-no').value && $('#alResult') && $('#alResult').innerHTML) adminLookup();
+    }, 5000);
+  }
   window.scrollTo({ top: 0, behavior: 'instant' });
 }
 window.addEventListener('hashchange', renderView);
@@ -988,8 +1012,22 @@ function switchApplyType(type) {
   $$('#vtypeBox .vt').forEach(b => b.classList.toggle('on', b.dataset.vtype === type));
   $('#formDeliveryBox').classList.toggle('hidden', type !== 'delivery');
   $('#formReserveBox').classList.toggle('hidden', type !== 'reserve');
+  $('#formPrepassBox').classList.toggle('hidden', type !== 'prepass');
   $('#applyDoneBox').classList.add('hidden');
   if (type === 'reserve') initSig();
+  if (type === 'prepass') { $('#pp-pass').value = ''; $('#ppResult').innerHTML = ''; setTimeout(() => $('#pp-pass').focus(), 60); }
+}
+function verifyPrepass() {
+  const v = ($('#pp-pass').value || '').trim();
+  const box = $('#ppResult');
+  if (!v) return toast('1회 출입용 번호를 입력해 주세요.');
+  KQ_CODE = v; renderKiosk();
+  const e = DB.entries.find(x => (x.pass && x.pass === v.toUpperCase()) || x.no.toUpperCase() === v.toUpperCase());
+  if (!e || e.status === 'wait' || e.status === 'rejected' || e.status === 'out') {
+    box.innerHTML = '<div class="statebox bad">유효하지 않은 출입용 번호입니다. 담당 임직원에게 확인해 주세요.</div>';
+    return;
+  }
+  go('kiosk');
 }
 function lookupRegVehicle() {
   const q = $('#d-lookupCar').value.replace(/[\s-]/g, '').toUpperCase();
