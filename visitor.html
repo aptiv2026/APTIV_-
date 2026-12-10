@@ -765,8 +765,59 @@ let DB = loadDB();
 function saveDB() {
   localStorage.setItem(DB_KEY, JSON.stringify(DB));
   if (BC) BC.postMessage({ type: 'sync', ts: Date.now() });
+  if (cloudPushTimer) clearTimeout(cloudPushTimer);
+  cloudPushTimer = setTimeout(cloudPush, 300);
 }
 window.vmsDB = { get: () => DB, set: d => { DB = d; saveDB(); } };
+
+/* ---------- 클라우드 실시간 동기화 (Supabase — 휴대폰·PC 등 완전히 다른 기기 간 연동) ---------- */
+const CLOUD_ROW = 'aptiv_vms_v1';
+const CLOUD = {
+  url: 'https://wpcpjfjsgdqklhxzybvv.supabase.co',
+  key: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6IndwY3BqZmpzZ2Rxa2xoeHp5YnZ2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU1ODc3MTksImV4cCI6MjExMTE2MzcxOX0.gGeKAmq_lO0o0KR__p1T6K8KUBtmNOpICZ621xAhT0w'
+};
+let lastSync = '', cloudPushTimer = null, cloudApplying = false;
+function cloudHeaders() {
+  return { 'apikey': CLOUD.key, 'Authorization': 'Bearer ' + CLOUD.key, 'Content-Type': 'application/json', 'Prefer': 'resolution=merge-duplicates' };
+}
+async function cloudPush() {
+  if (cloudApplying) return;
+  try {
+    const ts = new Date().toISOString();
+    const r = await fetch(CLOUD.url + '/rest/v1/vms_state', {
+      method: 'POST', headers: cloudHeaders(),
+      body: JSON.stringify([{ id: CLOUD_ROW, data: DB, updated_at: ts }])
+    });
+    if (!r.ok) { console.warn('[cloud] 푸시 실패: ' + r.status); return; }
+    lastSync = ts;
+  } catch (e) { console.warn('[cloud] 푸시 실패:', e && e.message); }
+}
+async function cloudPull(force) {
+  if (cloudApplying) return;
+  try {
+    const r = await fetch(CLOUD.url + '/rest/v1/vms_state?id=eq.' + CLOUD_ROW + '&select=data,updated_at', { headers: { 'apikey': CLOUD.key, 'Authorization': 'Bearer ' + CLOUD.key } });
+    if (!r.ok) throw new Error('pull ' + r.status);
+    const rows = await r.json();
+    if (!rows.length) { if (force) await cloudPush(); return; }
+    const remote = rows[0];
+    const ts = remote.updated_at || '1970-01-01T00:00:00Z';
+    if (!force && lastSync && ts <= lastSync) return;
+    cloudApplying = true;
+    try {
+      const d = remote.data || {};
+      DB = {
+        entries: d.entries || [],
+        admins: (d.admins && d.admins.length) ? d.admins : JSON.parse(JSON.stringify(DEFAULT_ADMINS)),
+        regVehicles: d.regVehicles || []
+      };
+      lastSync = ts;
+      try { localStorage.setItem(DB_KEY, JSON.stringify(DB)); } catch (_) {}
+      try { if (ADM.on) renderAdmin(); } catch (_) {}
+      try { if (EMP) renderEmpList(); } catch (_) {}
+    } finally { cloudApplying = false; }
+  } catch (e) { console.warn('[cloud] 풀 실패:', e && e.message); }
+}
+setInterval(() => cloudPull(false), 5000);
 function resetDemoData() {
   if (!confirm('샘플 초기 데이터로 되돌릴까요?')) return;
   DB = defaultDB(); saveDB(); renderAdmin();
@@ -826,7 +877,7 @@ function renderView() {
   if (v === 'kiosk') renderKiosk();
   if (!window._admPoll) {
     window._admPoll = setInterval(() => {
-      if (!ADM.on || VIEW !== 'admin' && (location.hash || '#home').slice(1) !== 'admin') return;
+      if (!ADM.on || (location.hash || '#home').slice(1) !== 'admin') return;
       DB = loadDB();
       renderAdmin();
       if (ADM.tab === 'lookup' && $('#al-no') && $('#al-no').value && $('#alResult') && $('#alResult').innerHTML) adminLookup();
@@ -1567,6 +1618,7 @@ function exportPdf() {
   }
   updateEmpHeader();
   renderView();
+  cloudPull(true);
 })();
 </script>
 <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>
