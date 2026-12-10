@@ -50,7 +50,6 @@ h1,h2,h3,h4,p{margin:0}
 .hero h1{margin:10px 0 0;font-size:2.2rem;font-weight:800;line-height:1.28;letter-spacing:-.03em}
 .hero-desc{margin:14px 0 0;color:#AAB4C4;font-size:14.5px;line-height:1.7}
 .hero-cta{display:flex;gap:10px;flex-wrap:wrap;margin-top:24px}
-.hero-card{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.12);border-radius:16px;padding:22px}
 .chipsite{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px}
 .chipsite span{font-size:11.5px;font-weight:700;color:#D6DDE8;background:rgba(255,255,255,.08);padding:4px 10px;border-radius:6px}
 @media(max-width:860px){.hero-grid{grid-template-columns:1fr}.hero h1{font-size:1.75rem}}
@@ -159,6 +158,44 @@ tr:last-child td{border-bottom:0}
 /* 서명 패드 */
 .sigpad{border:1.5px dashed #B9C3D6;border-radius:12px;background:#fff;display:block;width:100%;touch-action:none;height:150px}
 
+.field.err input{border-color:var(--bad);box-shadow:0 0 0 3px rgba(179,36,58,.12)}
+
+/* 1회 출입용 번호 & 승인 요청 알림 */
+@keyframes blinkPulse{0%{box-shadow:0 0 0 0 rgba(255,106,0,.5);border-color:var(--accent)}70%{box-shadow:0 0 0 10px rgba(255,106,0,0)}100%{box-shadow:0 0 0 0 rgba(255,106,0,0);border-color:var(--accent)}}
+.flash-new{animation:blinkPulse 1.3s ease-out infinite;border-color:var(--accent) !important;background:#FFF9F4}
+@keyframes blinkText{0%,100%{opacity:1}50%{opacity:.4}}
+.blink-banner{animation:blinkText 1.1s infinite}
+.passnum{font-size:34px;font-weight:800;letter-spacing:.2em;color:#B04A00;background:var(--accent-soft);border:1.5px dashed var(--accent);border-radius:12px;padding:14px;text-align:center}
+
+/* 모바일 (경비실 QR 접속 · 휴대폰 최적화) */
+@media(max-width:640px){
+  .field input,.field select{padding:14px;font-size:16px}
+  .btn{padding:13px 16px;font-size:14px}
+  .kcard{padding:20px 16px}
+  .biginput{font-size:18px;padding:18px;letter-spacing:.15em}
+  .appr{padding:14px}
+  .pagehead h1{font-size:1.3rem}
+  .vtype{grid-template-columns:1fr}
+  .card{padding:18px 16px}
+  .passnum{font-size:28px;letter-spacing:.14em}
+}
+
+/* 방문자 모드 (경비실 QR 접속 · 휴대폰 우선 대형 UI) */
+body.visitor-mode .nav, body.visitor-mode #empBadgeArea{display:none}
+body.visitor-mode .hd .in{justify-content:center;min-height:56px}
+body.visitor-mode .brand{font-size:15px}
+.visitor-badge{display:inline-flex;align-items:center;gap:6px;padding:10px 18px;border-radius:99px;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.25);color:#fff;font-size:14px;font-weight:800}
+#heroVisitor h1{font-size:1.9rem !important;line-height:1.3}
+#heroVisitor .hero-desc{font-size:15.5px !important;line-height:1.75}
+.vhero-btns{display:grid;gap:16px;max-width:440px;margin:30px auto 0}
+.vhero-btns .btn{padding:24px 20px;font-size:18px;border-radius:16px;min-height:68px}
+.vhero-btns .btn .vbtn-sub{display:block;font-size:12.5px;font-weight:700;opacity:.85;margin-top:3px}
+.vtile{display:flex;align-items:center;gap:16px;padding:28px 22px;border-radius:16px;border:1.5px solid var(--line);background:#fff;text-align:left;box-shadow:var(--sh)}
+.vtile .vt-ic{font-size:34px;flex:none}
+.vtile b{display:block;font-size:18px}
+.vtile em{display:block;font-style:normal;font-size:13.5px;color:var(--sub);margin-top:4px;line-height:1.6}
+body.visitor-mode .wrap{padding:0 18px}
+
 /* 모달 & 토스트 */
 .modal{position:fixed;inset:0;z-index:80;background:rgba(6,17,34,.55);display:none;align-items:center;justify-content:center;padding:16px;backdrop-filter:blur(2px)}
 .modal.open{display:flex}
@@ -184,7 +221,7 @@ tr:last-child td{border-bottom:0}
       <a href="#home" data-nav="home" class="on">홈</a>
       <a href="#emp" data-nav="emp">임직원 포털 (사전신청·승인확인)</a>
       <a href="#apply" data-nav="apply">외부 방문·납품 접수</a>
-      <a href="#lookup" data-nav="lookup">방문자 QR 조회</a>
+      <a href="#lookup" data-nav="lookup">방문자 출입번호 조회</a>
       <a href="#kiosk" data-nav="kiosk">정문 출입 인증</a>
       <a href="#admin" data-nav="admin">관리자</a>
     </nav>
@@ -196,39 +233,47 @@ tr:last-child td{border-bottom:0}
 <!-- ==================== 1. HOME ==================== -->
 <div class="view" id="v-home">
   <section class="hero">
-    <div class="wrap hero-grid">
-      <div>
+    <div class="wrap">
+      <div id="heroStaff">
         <p class="eyebrow">VISITOR ACCESS MANAGEMENT</p>
-        <h1>임직원 사전 방문 신청부터<br>정문 QR 체크인까지 한 번에</h1>
-        <p class="hero-desc">이메일·문자 발송 번거로움 없이, 임직원이 로그인하여 방문자를 사전 등록하고 관리자 승인 즉시 포털 화면에서 발급된 QR과 승인 결과를 바로 확인할 수 있습니다.</p>
+        <h1>임직원 사전 방문 신청부터<br>정문 출입번호 체크인까지 한 번에</h1>
+        <p class="hero-desc">이메일·문자 발송 번거로움 없이, 임직원이 로그인하여 방문자를 사전 등록하고 관리자 승인 즉시 포털 화면에서 발급된 1회 출입용 번호와 승인 결과를 바로 확인할 수 있습니다.</p>
         <div class="hero-cta">
           <button class="btn primary" style="padding:13px 20px" data-nav="emp">👤 임직원 로그인 · 사전 방문 신청</button>
           <button class="btn dark" style="padding:13px 20px;border-color:rgba(255,255,255,.25)" data-nav="apply">🚚 납품·외부 방문객 직접 접수</button>
         </div>
       </div>
-      <div class="hero-card">
-        <div class="chipsite"><span>상북공장</span><span>두서공장</span><span>충주공장</span><span>아산공장</span><span>영천공장</span><span>군포오피스</span></div>
-        <div style="background:#fff;color:var(--text);border-radius:12px;padding:16px">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-            <b style="font-size:14px">✨ 업그레이드된 핵심 프로세스</b>
-            <span class="badge b-in">실시간 동기화</span>
-          </div>
-          <p class="mini" style="line-height:1.7">
-            1. <b>임직원 로그인</b>: 사번/아이디로 간편 로그인 후 방문자 사전 등록<br>
-            2. <b>관리자 승인</b>: 보안/총무 관리자 승인 시 즉시 1회용 QR 생성<br>
-            3. <b>화면 즉시 확인</b>: 메일·문자 없이 임직원 포털에서 QR 복사/공유
-          </p>
+      <div id="heroVisitor" class="hidden" style="text-align:center">
+        <span class="visitor-badge" id="visitorSiteBadge">📍 공장 방문</span>
+        <h1 style="margin-top:14px;font-size:1.6rem">방문자 출입 안내</h1>
+        <p class="hero-desc" style="max-width:440px;margin-left:auto;margin-right:auto">담당 임직원에게 받은 <b>1회 출입용 번호</b>가 있으면 [출입 인증]으로 체크인하세요.<br>사전 예약이 없는 방문·납품 차량은 [신규 방문 접수]로 접수 후 경비실 승인을 요청하세요.</p>
+        <div class="vhero-btns">
+          <button class="btn primary" data-nav="kiosk">🎫 출입 인증<span class="vbtn-sub">담당 임직원에게 받은 1회 출입용 번호 입력</span></button>
+          <button class="btn dark" style="border-color:rgba(255,255,255,.25)" data-nav="apply">🚚 신규 방문 · 납품 접수<span class="vbtn-sub">예약 없는 방문 · 차량 접수 후 경비실 승인</span></button>
         </div>
       </div>
+
     </div>
   </section>
 
   <div class="wrap">
-    <section class="tiles">
+    <section class="tiles hidden" id="tilesVisitor" style="max-width:520px;display:grid;grid-template-columns:1fr">
+      <button class="vtile" data-nav="kiosk">
+        <span class="vt-ic">🎫</span>
+        <div><b>출입 인증</b><em>담당 임직원에게 받은 1회 출입용 번호로 체크인합니다.</em></div>
+        <span style="margin-left:auto;color:var(--accent);font-weight:800">→</span>
+      </button>
+      <button class="vtile" data-nav="apply">
+        <span class="vt-ic">🚚</span>
+        <div><b>신규 방문 · 납품 접수</b><em>예약 없는 방문·납품 차량 접수 후 경비실 승인을 요청합니다.</em></div>
+        <span style="margin-left:auto;color:var(--accent);font-weight:800">→</span>
+      </button>
+    </section>
+    <section class="tiles" id="tilesStaff">
       <button class="tile t-orange" data-nav="emp">
         <span class="tile-en">Employee Portal</span>
         <span class="tile-title">임직원 사전 방문 신청</span>
-        <span class="tile-desc">로그인 후 내방객을 사전 신청하고, 승인된 출입 QR을 화면에서 바로 확인합니다.</span>
+        <span class="tile-desc">로그인 후 내방객을 사전 신청하고, 승인된 1회 출입용 번호를 화면에서 바로 확인합니다.</span>
         <span class="tile-go">포털 열기 →</span>
       </button>
       <button class="tile" data-nav="apply">
@@ -237,16 +282,10 @@ tr:last-child td{border-bottom:0}
         <span class="tile-desc">예약 없는 납품 차량(등록차량 2단계 빠른접수) 및 외부인 직접 신청.</span>
         <span class="tile-go">접수하기 →</span>
       </button>
-      <button class="tile" data-nav="lookup">
-        <span class="tile-en">My QR Code</span>
-        <span class="tile-title">방문자 QR 조회</span>
-        <span class="tile-desc">접수번호와 휴대전화 뒷자리로 승인 상태 및 출입 QR을 확인합니다.</span>
-        <span class="tile-go">조회하기 →</span>
-      </button>
       <button class="tile t-navy" data-nav="kiosk">
         <span class="tile-en">Gate Check-In</span>
-        <span class="tile-title">정문 출입 인증 (키오스크)</span>
-        <span class="tile-desc">보안서약 · 작업장 안전교육 퀴즈 이수 후 체크인 및 퇴실 처리.</span>
+        <span class="tile-title">정문 출입 인증</span>
+        <span class="tile-desc">보안서약 동의 후 체크인 및 퇴실 처리.</span>
         <span class="tile-go" style="color:var(--accent)">인증 화면 →</span>
       </button>
     </section>
@@ -260,24 +299,23 @@ tr:last-child td{border-bottom:0}
       <div>
         <p class="eyebrow">EMPLOYEE PORTAL</p>
         <h1>임직원 사전 방문 신청 및 승인 조회</h1>
-        <p>로그인한 임직원의 신청 내역과 관리자 승인 상태·출입 QR을 실시간으로 확인할 수 있습니다.</p>
+        <p>로그인한 임직원의 신청 내역과 관리자 승인 상태·1회 출입용 번호를 실시간으로 확인할 수 있습니다.</p>
       </div>
       <div id="empTopActions"></div>
     </div>
 
     <div id="empLoginBox" class="card" style="max-width:460px;margin:20px auto">
       <h2 style="font-size:1.2rem;font-weight:800;margin-bottom:6px">임직원 로그인</h2>
-      <p class="mini" style="margin-bottom:18px">사번 또는 회사 아이디로 로그인하면 별도 메일·문자 없이 승인 정보와 QR을 바로 확인할 수 있습니다.</p>
-      <div class="field"><label>사번 또는 아이디<span class="req">*</span></label><input id="emp-id" value="20260101" placeholder="예: 20260101"></div>
-      <div class="field" style="margin-top:12px"><label>성명<span class="req">*</span></label><input id="emp-name" value="김용문" placeholder="예: 김용문"></div>
+      <p class="mini" style="margin-bottom:18px">사번으로 로그인하면 별도 메일·문자·비밀번호 없이 승인 정보와 1회 출입용 번호를 바로 확인할 수 있습니다.</p>
+      <div class="field"><label>사번<span class="req">*</span></label><input id="emp-id"></div>
+      <div class="field" style="margin-top:12px"><label>성명<span class="req">*</span></label><input id="emp-name"></div>
       <div class="grid2" style="margin-top:12px">
-        <div class="field"><label>소속 부서</label><input id="emp-dept" value="HR/총무팀" placeholder="예: HR/총무팀"></div>
+        <div class="field"><label>소속 부서<span class="req">*</span></label><input id="emp-dept"></div>
         <div class="field"><label>주 근무 사업장</label><select id="emp-site"></select></div>
       </div>
-      <div class="field" style="margin-top:12px"><label>사내 비밀번호<span class="req">*</span></label><input id="emp-pw" type="password" value="1111" placeholder="기본 테스트: 1111"></div>
       <button class="btn primary" style="width:100%;margin-top:18px;padding:13px" onclick="loginEmp()">로그인 및 내 신청 현황 보기</button>
-      <div class="statebox info" style="margin-top:14px">
-        <b>안내</b> · 테스트용 기본값이 입력되어 있습니다. 바로 로그인 버튼을 누르거나 본인의 사번/성명으로 변경해 접속하세요. (비밀번호: <b>1111</b>)
+      <div style="margin-top:18px;padding-top:16px;border-top:1px dashed var(--line);text-align:center">
+        <button class="btn dark" style="width:100%;padding:13px" onclick="openModal('pwModal')">🔐 관리자 로그인 (승인 관리)</button>
       </div>
     </div>
 
@@ -285,7 +323,7 @@ tr:last-child td{border-bottom:0}
       <div class="stat" style="margin-top:10px">
         <div class="metric"><small>내 신청 전체</small><b id="em-tot">0</b></div>
         <div class="metric"><small>관리자 승인 대기</small><b id="em-wait" style="color:var(--warn)">0</b></div>
-        <div class="metric"><small>승인 완료 (QR 발급)</small><b id="em-appr" style="color:var(--ok)">0</b></div>
+        <div class="metric"><small>승인 완료 (출입번호 발급)</small><b id="em-appr" style="color:var(--ok)">0</b></div>
         <div class="metric"><small>현재 입문 중</small><b id="em-in" style="color:var(--accent)">0</b></div>
       </div>
 
@@ -327,12 +365,20 @@ tr:last-child td{border-bottom:0}
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px">
             <div>
               <h3 style="font-size:1.1rem;font-weight:800">🔔 내 방문 신청 · 승인 현황</h3>
-              <p class="mini">관리자가 승인하면 새로고침 없이 자동으로 QR과 승인 배지가 표시됩니다.</p>
+              <p class="mini">관리자가 승인하면 새로고침 없이 자동으로 1회 출입용 번호와 승인 배지가 표시됩니다.</p>
             </div>
             <button class="btn sm" onclick="renderEmpList()">새로고침</button>
           </div>
           <div id="empMyList"></div>
         </div>
+      </div>
+
+      <div id="empLogoutBar" class="card" style="margin-top:16px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+        <div>
+          <b id="empLogoutName" style="font-size:14px"></b>
+          <p class="mini">신청 · 승인 확인을 마치면 로그아웃해 주세요. 다시 접속하면 사번 로그인만으로 내 신청 현황이 그대로 표시됩니다.</p>
+        </div>
+        <button class="btn dark" style="padding:12px 22px" onclick="logoutEmp()">로그아웃</button>
       </div>
     </div>
   </div>
@@ -345,6 +391,7 @@ tr:last-child td{border-bottom:0}
       <p class="eyebrow">VISITOR & DELIVERY APPLICATION</p>
       <h1>외부 방문 · 납품 차량 접수</h1>
       <p>방문 유형을 선택해 주세요. 등록된 납품 차량은 차량번호 조회만으로 <b>2단계 빠른 접수</b>가 가능합니다.</p>
+      <div id="plantBanner" style="display:none;margin-top:12px;padding:13px 16px;border-radius:12px;background:var(--accent-soft);border:1.5px solid var(--accent);color:#B04A00;font-weight:800;font-size:13.5px">📍 <span id="plantBannerName"></span> 정문 경비실 QR로 접속하셨습니다 — 아래에서 간편하게 접수해 주세요.</div>
     </div>
 
     <div class="vtype" id="vtypeBox">
@@ -395,7 +442,7 @@ tr:last-child td{border-bottom:0}
           <div class="field"><label>방문 일자<span class="req">*</span></label><input id="r-date" type="date" required></div>
           <div class="field"><label>방문 시작<span class="req">*</span></label><input id="r-from" type="time" value="10:00" required></div>
           <div class="field"><label>방문 종료<span class="req">*</span></label><input id="r-to" type="time" value="17:00" required></div>
-          <div class="field"><label>접견자 성명 (당사 직원)<span class="req">*</span></label><input id="r-host" placeholder="예: 김용문" required></div>
+          <div class="field"><label>접견자 성명 (당사 직원)<span class="req">*</span></label><input id="r-host" required></div>
           <div class="field"><label>방문 구역<span class="req">*</span></label>
             <select id="r-zone"><option value="office">관리동 (회의·상담)</option><option value="plant">작업장 (안전교육 필수)</option></select>
           </div>
@@ -421,9 +468,9 @@ tr:last-child td{border-bottom:0}
 <div class="view hidden" id="v-lookup">
   <div class="wrap" style="max-width:620px">
     <div class="pagehead">
-      <p class="eyebrow">MY VISIT QR</p>
-      <h1>방문자 출입 QR 조회</h1>
-      <p>접수번호와 휴대전화 뒷 4자리를 입력하면 승인 여부와 1회용 출입 QR을 확인할 수 있습니다.</p>
+      <p class="eyebrow">MY ENTRY PASS</p>
+      <h1>방문자 출입번호 조회</h1>
+      <p>접수번호와 휴대전화 뒷 4자리를 입력하면 승인 여부와 1회 출입용 번호를 확인할 수 있습니다.</p>
     </div>
     <div class="card">
       <div class="grid2">
@@ -441,8 +488,8 @@ tr:last-child td{border-bottom:0}
   <div class="wrap">
     <div class="pagehead" style="text-align:center">
       <p class="eyebrow">GATE CHECK-IN</p>
-      <h1>정문 출입 인증 키오스크</h1>
-      <p>발급된 QR 코드를 스캔하거나 접수번호를 입력해 체크인·퇴실 처리합니다.</p>
+      <h1>정문 출입 인증</h1>
+      <p>발급된 1회 출입용 번호(또는 접수번호)를 입력해 체크인합니다. 퇴실은 경비실 관리자가 처리합니다.</p>
     </div>
     <div id="kStage"></div>
   </div>
@@ -457,25 +504,50 @@ tr:last-child td{border-bottom:0}
         <h1>출입 통합 관리자</h1>
         <p>임직원 사전 방문 신청 승인, 납품 현장 입문 확인, 출입 대장 및 등록 차량을 관리합니다.</p>
       </div>
-      <div style="display:flex;gap:8px">
+      <div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px">
+        <span class="badge b-in" id="admWho" style="display:none"></span>
+        <div style="display:flex;gap:8px">
         <button class="btn sm" onclick="resetDemoData()">초기 샘플 복원</button>
-        <button class="btn sm" onclick="logoutAdmin()">관리자 잠금</button>
+        <button class="btn sm danger" onclick="logoutAdmin()">로그아웃</button>
       </div>
     </div>
 
-    <section class="stat">
-      <div class="metric"><small>승인 대기 (사전신청)</small><b id="st-wait" style="color:var(--warn)">0</b></div>
-      <div class="metric"><small>현장 확인 대기 (납품)</small><b id="st-gate" style="color:var(--accent)">0</b></div>
-      <div class="metric"><small>현재 입문 중</small><b id="st-in" style="color:var(--ok)">0</b></div>
-      <div class="metric"><small>오늘 전체 방문</small><b id="st-today">0</b></div>
-    </section>
-
     <div class="tabs" id="admTabs">
-      <button class="on" data-tab="approve" onclick="switchAdmTab('approve')">승인 · 현장확인 관리</button>
-      <button data-tab="log" onclick="switchAdmTab('log')">전체 출입 대장</button>
+      <button class="on" data-tab="dash" onclick="switchAdmTab('dash')">통합 대시보드</button>
+      <button data-tab="approve" onclick="switchAdmTab('approve')">승인 · 현장확인 관리</button>
+      <button data-tab="lookup" onclick="switchAdmTab('lookup')">방문자 출입번호 조회</button>
+      <button data-tab="log" onclick="switchAdmTab('log')">출입대장 관리</button>
       <button data-tab="veh" onclick="switchAdmTab('veh')">등록 차량 관리</button>
       <button data-tab="qr" onclick="switchAdmTab('qr')">사업장별 QR 포스터</button>
+      <button data-tab="acct" onclick="switchAdmTab('acct')">계정 · 비밀번호 관리</button>
     </div>
+
+    <section id="tab-dash">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:14px">
+        <div>
+          <h3 style="font-size:1.05rem;font-weight:800">통합 출입관리 대시보드</h3>
+          <p class="mini" id="dashScopeDesc">6개 사업장의 방문 및 출입 현황을 통합 모니터링합니다.</p>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <select id="dash-siteFilter" onchange="ADM.dashSite = this.value || 'all'; renderAdmin()" style="border:1px solid var(--line);border-radius:9px;padding:8px 12px;font-weight:700"></select>
+          <button class="btn sm" onclick="renderAdmin()">새로고침</button>
+        </div>
+      </div>
+      <section class="stat" style="margin-bottom:18px">
+        <div class="metric"><small>오늘 방문 예정</small><b id="db-today">0</b></div>
+        <div class="metric"><small>현재 입문 중</small><b id="db-in" style="color:var(--ok)">0</b></div>
+        <div class="metric"><small>승인 대기</small><b id="db-wait" style="color:var(--warn)">0</b></div>
+        <div class="metric"><small>미퇴실 확인</small><b id="db-notout" style="color:var(--bad)">0</b></div>
+      </section>
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center"><h3 style="font-size:1.05rem;font-weight:800">사업장별 현황</h3><span class="badge b-in">LIVE</span></div>
+        <div id="siteGrid" style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:14px"></div>
+      </div>
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center"><h3 style="font-size:1.05rem;font-weight:800">최근 출입 이벤트</h3><span class="mini">최신순</span></div>
+        <div id="eventList" style="margin-top:12px"></div>
+      </div>
+    </section>
 
     <section id="tab-approve">
       <div class="card">
@@ -490,10 +562,47 @@ tr:last-child td{border-bottom:0}
       </div>
     </section>
 
+    <section id="tab-acct" class="hidden">
+      <div class="card" style="max-width:640px">
+        <h3 style="font-size:1.05rem;font-weight:800" id="acctTitle">내 비밀번호 변경</h3>
+        <p class="mini" style="margin-top:4px" id="acctDesc"></p>
+        <div class="field" style="margin-top:12px"><label>현재 비밀번호</label><input id="pwOwn-cur" type="password"></div>
+        <div class="field" style="margin-top:10px"><label>새 비밀번호 (8자 이상)</label><input id="pwOwn-new" type="password"></div>
+        <div class="field" style="margin-top:10px"><label>새 비밀번호 확인</label><input id="pwOwn-new2" type="password"></div>
+        <button class="btn primary" style="margin-top:14px" onclick="changeOwnPw()">비밀번호 변경</button>
+      </div>
+      <div class="card" style="max-width:640px" id="acctAdminCard">
+        <h3 style="font-size:1.05rem;font-weight:800">경비실 관리자 비밀번호 변경</h3>
+        <p class="mini" style="margin-top:4px">통합 관리자만 볼 수 있습니다. 각 공장 경비실 계정의 비밀번호를 즉시 변경합니다.</p>
+        <div id="acctAdminList" style="margin-top:12px"></div>
+      </div>
+    </section>
+
+    <section id="tab-lookup" class="hidden">
+      <div class="card" style="max-width:620px">
+        <h3 style="font-size:1.05rem;font-weight:800">방문자 출입번호 조회</h3>
+        <p class="mini" style="margin-top:4px">접수번호와 휴대전화 뒷 4자리로 방문자의 승인 상태와 1회 출입용 번호를 확인합니다.</p>
+        <div class="grid2" style="margin-top:12px">
+          <div class="field"><label>접수번호</label><input id="al-no" placeholder="V-20261210-001" style="text-transform:uppercase"></div>
+          <div class="field"><label>휴대전화 뒷 4자리</label><input id="al-tail" inputmode="numeric" maxlength="4" placeholder="0000"></div>
+        </div>
+        <button class="btn primary" style="width:100%;margin-top:14px;padding:12px" onclick="adminLookup()">조회하기</button>
+        <div id="alResult" style="margin-top:16px"></div>
+      </div>
+    </section>
+
     <section id="tab-log" class="hidden">
       <div class="card">
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
-          <input id="f-q" oninput="renderAdmin()" placeholder="접수번호 · 방문자 · 업체 · 접견자 검색" style="flex:1;min-width:200px;border:1px solid var(--line);border-radius:9px;padding:9px 12px">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;align-items:center">
+          <select id="f-site" onchange="renderAdmin()" style="border:1px solid var(--line);border-radius:9px;padding:9px 12px;font-weight:700"></select>
+          <select id="f-period" onchange="renderAdmin()" style="border:1px solid var(--line);border-radius:9px;padding:9px 12px;font-weight:700">
+            <option value="day">일별 (오늘)</option>
+            <option value="week" selected>주별 (이번 주)</option>
+            <option value="month">월별 (이번 달)</option>
+            <option value="year">연간 (올해)</option>
+            <option value="all">전체 기간</option>
+          </select>
+          <input id="f-q" oninput="renderAdmin()" placeholder="접수번호 · 방문자 · 업체 · 접견자 검색" style="flex:1;min-width:180px;border:1px solid var(--line);border-radius:9px;padding:9px 12px">
           <select id="f-state" onchange="renderAdmin()" style="border:1px solid var(--line);border-radius:9px;padding:9px 12px;font-weight:700">
             <option value="">전체 상태</option>
             <option value="wait">승인 대기</option>
@@ -504,6 +613,7 @@ tr:last-child td{border-bottom:0}
             <option value="rejected">반려</option>
           </select>
           <button class="btn dark" onclick="exportCsv()">CSV 다운로드</button>
+          <button class="btn primary" onclick="exportPdf()">📄 PDF 다운로드</button>
         </div>
         <div class="tblwrap">
           <table>
@@ -551,7 +661,7 @@ tr:last-child td{border-bottom:0}
 <footer class="ft">
   <div class="wrap" style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px">
     <div><b>전 공장 통합출입관리 시스템</b> · APTIV CS Korea (상북·두서·충주·아산·영천·군포)</div>
-    <div>임직원 포털 실시간 승인 연동 · 1회용 출입 QR 인증</div>
+    <div>임직원 포털 실시간 승인 연동 · 1회 출입용 번호 인증</div>
   </div>
 </footer>
 
@@ -559,8 +669,9 @@ tr:last-child td{border-bottom:0}
   <div class="dialog">
     <div class="dh"><h2>관리자 인증</h2><button onclick="closeModal('pwModal')">✕</button></div>
     <div class="db">
-      <p class="mini" style="margin-bottom:10px">관리자 비밀번호를 입력해 주세요. (기본값: <b>1234</b>)</p>
-      <input id="pwInput" type="password" value="1234" placeholder="비밀번호" style="width:100%;border:1px solid var(--line);border-radius:10px;padding:12px;font-size:15px" onkeydown="if(event.key==='Enter')checkAdminPw()">
+      <p class="mini" style="margin-bottom:10px">관리자 계정을 선택하고 비밀번호를 입력해 주세요.</p>
+      <select id="adm-account" style="width:100%;border:1px solid var(--line);border-radius:10px;padding:12px;font-size:15px;font-weight:700"></select>
+      <input id="pwInput" type="password" placeholder="비밀번호" style="width:100%;border:1px solid var(--line);border-radius:10px;padding:12px;font-size:15px;margin-top:10px" onkeydown="if(event.key==='Enter')checkAdminPw()">
       <div style="display:flex;gap:8px;margin-top:14px">
         <button class="btn primary" style="flex:1" onclick="checkAdminPw()">접속</button>
         <button class="btn" onclick="closeModal('pwModal')">취소</button>
@@ -596,31 +707,25 @@ const QUIZ = [
   { q: '위험물·전자기기 반입 시 바른 절차는?', o: ['신고 없이 반입한다', '반드시 반입 신고 후 승인받는다', '차량에 두면 절차가 필요 없다'], a: 1 }
 ];
 
-const DB_KEY = 'aptiv_vms_v3';
+const DB_KEY = 'aptiv_vms_v4';
 const EMP_KEY = 'aptiv_vms_emp_session';
 const BC = ('BroadcastChannel' in window) ? new BroadcastChannel('aptiv_vms_sync') : null;
+
+const DEFAULT_ADMINS = [
+  { id: 'adm_all', name: '통합 관리자', site: 'all', pw: '1234' },
+  { id: 'adm_sangbuk', name: '상북공장 경비실', site: 'sangbuk', pw: '1111' },
+  { id: 'adm_dusoe', name: '두서공장 경비실', site: 'dusoe', pw: '1111' },
+  { id: 'adm_chungju', name: '충주공장 경비실', site: 'chungju', pw: '1111' },
+  { id: 'adm_asan', name: '아산공장 경비실', site: 'asan', pw: '1111' },
+  { id: 'adm_yeongcheon', name: '영천공장 경비실', site: 'yeongcheon', pw: '1111' },
+  { id: 'adm_gunpo', name: '군포오피스 경비실', site: 'gunpo', pw: '1111' }
+];
 
 function defaultDB() {
   const today = dstr();
   return {
-    entries: [
-      {
-        id: 'v_demo1', no: 'V-' + today.replace(/-/g, '') + '-001', qr: 'QR-' + today.replace(/-/g, '') + '-1001',
-        vtype: 'reserve', site: 'sangbuk', zone: 'office', date: today, from: '14:00', to: '16:00',
-        host: '김용문', hostId: '20260101', hostDept: 'HR/총무팀',
-        rep: { name: '박정우', company: '(주)대한정밀', phone: '010-2451-7788', car: '12가3456' },
-        purpose: '협력사 품질 점검 회의 (노트북 반입)', status: 'wait', rejected: '',
-        createdAt: Date.now() - 1800000, approvedAt: 0, checkinAt: 0, checkoutAt: 0
-      },
-      {
-        id: 'v_demo2', no: 'V-' + today.replace(/-/g, '') + '-002', qr: 'QR-' + today.replace(/-/g, '') + '-1002',
-        vtype: 'reserve', site: 'dusoe', zone: 'plant', date: today, from: '10:00', to: '17:00',
-        host: '김용문', hostId: '20260101', hostDept: 'HR/총무팀',
-        rep: { name: '정대호', company: '세경산업', phone: '010-7788-1122', car: '85나7712' },
-        purpose: '프레스 설비 정기 유지보수', status: 'approved', rejected: '',
-        createdAt: Date.now() - 3600000, approvedAt: Date.now() - 1200000, checkinAt: 0, checkoutAt: 0
-      }
-    ],
+    entries: [],
+    admins: JSON.parse(JSON.stringify(DEFAULT_ADMINS)),
     regVehicles: [
       { id: 'veh1', car: '12가3456', company: '(주)한빛물류', name: '김성호', phone: '010-2451-7788', site: 'sangbuk', goods: '프레스 부품' },
       { id: 'veh2', car: '85나7712', company: '세경산업', name: '정대호', phone: '010-7788-1122', site: 'dusoe', goods: '설비 자재' }
@@ -631,7 +736,12 @@ function defaultDB() {
 function loadDB() {
   try {
     const raw = JSON.parse(localStorage.getItem(DB_KEY) || 'null');
-    if (raw && Array.isArray(raw.entries)) return raw;
+    if (raw && Array.isArray(raw.entries)) {
+      raw.entries = raw.entries.filter(e => !/^v_demo/.test(e.id || ''));
+      if (!Array.isArray(raw.admins)) raw.admins = JSON.parse(JSON.stringify(DEFAULT_ADMINS));
+      raw.entries.forEach(e => { if ((e.status === 'approved' || e.status === 'in') && !e.pass) e.pass = String(Math.floor(100000 + Math.random() * 900000)); });
+      return raw;
+    }
   } catch (_) {}
   return defaultDB();
 }
@@ -640,6 +750,7 @@ function saveDB() {
   localStorage.setItem(DB_KEY, JSON.stringify(DB));
   if (BC) BC.postMessage({ type: 'sync', ts: Date.now() });
 }
+window.vmsDB = { get: () => DB, set: d => { DB = d; saveDB(); } };
 function resetDemoData() {
   if (!confirm('샘플 초기 데이터로 되돌릴까요?')) return;
   DB = defaultDB(); saveDB(); renderAdmin();
@@ -648,7 +759,7 @@ function resetDemoData() {
 function onExternalSync() {
   DB = loadDB();
   if (EMP) renderEmpList();
-  if (ADM_ON) renderAdmin();
+  if (ADM.on) renderAdmin();
 }
 if (BC) BC.onmessage = onExternalSync;
 window.addEventListener('storage', e => { if (e.key === DB_KEY) onExternalSync(); });
@@ -667,7 +778,7 @@ function badge(st) {
   const m = {
     wait: ['승인 대기', 'b-wait'],
     gate: ['현장 확인 대기', 'b-gate'],
-    approved: ['승인 완료 · QR 발급', 'b-appr'],
+    approved: ['승인 완료 · 출입번호 발급', 'b-appr'],
     in: ['입문 중', 'b-in'],
     out: ['퇴실 완료', 'b-out'],
     rejected: ['반려', 'b-bad']
@@ -682,7 +793,8 @@ function nextNo() {
 }
 
 /* 라우팅 */
-let ADM_ON = false;
+let ADM = { on: false, site: 'all', name: '', dashSite: 'all' };
+let VISITOR_MODE = false;
 let EMP = null;
 try { EMP = JSON.parse(sessionStorage.getItem(EMP_KEY) || 'null'); } catch (_) {}
 
@@ -690,7 +802,7 @@ function go(v) { location.hash = v; }
 function renderView() {
   let v = (location.hash || '#home').slice(1);
   if (!['home', 'emp', 'apply', 'lookup', 'kiosk', 'admin'].includes(v)) v = 'home';
-  if (v === 'admin' && !ADM_ON) { openModal('pwModal'); v = 'home'; history.replaceState(null, '', '#home'); }
+  if (v === 'admin' && !ADM.on) { openModal('pwModal'); v = 'home'; history.replaceState(null, '', '#home'); }
   $$('.view').forEach(el => el.classList.toggle('hidden', el.id !== 'v-' + v));
   $$('#nav a').forEach(a => a.classList.toggle('on', a.dataset.nav === v));
   if (v === 'emp') renderEmpPortal();
@@ -716,16 +828,21 @@ function updateEmpHeader() {
 function loginEmp() {
   const id = $('#emp-id').value.trim();
   const name = $('#emp-name').value.trim();
-  const dept = $('#emp-dept').value.trim() || '임직원';
+  const dept = $('#emp-dept').value.trim();
   const site = $('#emp-site').value;
-  const pw = $('#emp-pw').value;
-  if (!id || !name) return toast('사번(아이디)과 성명을 입력해 주세요.');
-  if (pw !== '1111') return toast('비밀번호가 일치하지 않습니다. (기본: 1111)');
+  if (!id || !name) return toast('사번과 성명을 입력해 주세요.');
+  if (!dept) return failDept();
   EMP = { id, name, dept, site };
   sessionStorage.setItem(EMP_KEY, JSON.stringify(EMP));
   updateEmpHeader();
   renderEmpPortal();
   toast(`${name}님 로그인되었습니다.`);
+}
+function failDept() {
+  const el = $('#emp-dept'); el.focus();
+  const f = el.closest('.field');
+  if (f) { f.classList.add('err'); setTimeout(() => f.classList.remove('err'), 1600); }
+  toast('소속 부서를 입력해 주세요.');
 }
 function logoutEmp() {
   EMP = null;
@@ -750,6 +867,8 @@ function renderEmpPortal() {
     <span class="mini">로그인: <b>${esc(EMP.name)}</b> (${esc(EMP.id)} · ${esc(EMP.dept)})</span>
     <button class="btn sm" onclick="logoutEmp()">로그아웃</button>
   </div>`;
+  const lb = $('#empLogoutName');
+  if (lb) lb.textContent = `👤 ${EMP.name} (${EMP.id} · ${EMP.dept}) 님`;
   $('#ea-site').value = EMP.site || 'sangbuk';
   if (!$('#ea-date').value) $('#ea-date').value = dstr();
   renderEmpList();
@@ -793,12 +912,14 @@ function submitEmpApply(ev) {
   $('#ea-from').value = '10:00';
   $('#ea-to').value = '16:00';
   renderEmpList();
+  const lst = $('#empMyList');
+  if (lst && lst.scrollIntoView) lst.scrollIntoView({ behavior: 'smooth', block: 'start' });
   toast(`사전 방문 신청(${no})이 완료되었습니다. 관리자 승인을 기다려 주세요.`);
 }
 
 function renderEmpList() {
   if (!EMP) return;
-  const mine = DB.entries.filter(e => e.hostId === EMP.id || e.host === EMP.name);
+  const mine = DB.entries.filter(e => e.hostId && e.hostId === EMP.id);
   $('#em-tot').textContent = mine.length;
   $('#em-wait').textContent = mine.filter(e => e.status === 'wait').length;
   $('#em-appr').textContent = mine.filter(e => e.status === 'approved').length;
@@ -827,29 +948,36 @@ function renderEmpList() {
         ${badge(e.status)}
       </div>
 
-      ${e.status === 'wait' ? `<div class="statebox warn" style="margin-top:0;padding:10px 12px">⏳ <b>관리자 승인 대기 중</b> — 승인되면 이 화면에서 바로 QR 코드와 안내 문구를 확인할 수 있습니다.</div>` : ''}
+      ${e.status === 'wait' ? `<div class="statebox warn" style="margin-top:0;padding:10px 12px">⏳ <b>관리자 승인 대기 중</b> — 승인되면 이 화면에서 바로 1회 출입용 번호와 안내 문구를 확인할 수 있습니다. <div style="margin-top:10px"><button class="btn sm danger" onclick="cancelEmpApply('${esc(e.id)}')">✖ 신청 취소</button></div></div>` : ''}
       ${e.status === 'rejected' ? `<div class="statebox bad" style="margin-top:0;padding:10px 12px">❌ <b>반려됨</b> — 사유: ${esc(e.rejected || '사유 미기재')}</div>` : ''}
       ${isAppr ? `
-        <div style="display:flex;gap:14px;align-items:center;background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px;flex-wrap:wrap">
-          <div style="flex:none">${qrSvg(e.qr, 92)}</div>
-          <div style="flex:1;min-width:180px">
-            <div style="font-size:12px;font-weight:800;color:var(--ok)">✔ 출입 QR 발급 완료 (1회용)</div>
-            <div style="font-size:13px;font-weight:800;margin-top:2px">QR 코드: ${esc(e.qr)}</div>
-            <p class="mini" style="margin-top:4px">방문객에게 아래 버튼을 눌러 안내 문구/접수번호를 전달하거나 정문 인증에 사용하세요.</p>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
-              <button class="btn sm primary" onclick="copyInviteMsg('${esc(e.id)}')">📋 방문객 안내문 복사</button>
-              <button class="btn sm dark" onclick="openKioskWith('${esc(e.qr)}')">정문 인증 열기</button>
-            </div>
+        <div style="background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px;flex-wrap:wrap">
+          <div style="font-size:12px;font-weight:800;color:var(--ok)">✔ 1회 출입용 번호 발급 완료 (QR 없이 번호로 출입)</div>
+          <div class="passnum" style="margin-top:10px">${esc(e.pass || e.qr)}</div>
+          <p class="mini" style="margin-top:8px">방문객이 정문 경비실에 부착된 QR을 휴대폰으로 스캔해 열리는 <b>[출입 인증]</b> 화면에 위 번호를 입력하면 체크인됩니다. 번호는 1회 사용 후 소멸되며, 퇴실은 경비실 관리자가 처리합니다.</p>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
+            <button class="btn sm primary" onclick="copyInviteMsg('${esc(e.id)}')">📋 방문객 안내문 복사</button>
+            <button class="btn sm dark" onclick="openKioskWith('${esc(e.pass || e.qr)}')">출입 인증 화면 열기</button>
           </div>
         </div>` : ''}
     </div>`;
   }).join('');
 }
 
+function cancelEmpApply(id) {
+  const e = DB.entries.find(x => x.id === id);
+  if (!e) return;
+  if (!e.hostId || e.hostId !== EMP.id) return toast('본인이 신청한 건만 취소할 수 있습니다.');
+  if (e.status !== 'wait') return toast('승인 대기 중인 신청만 취소할 수 있습니다.');
+  if (!confirm(`${e.rep.name}(${e.rep.company}) 님의 방문 신청(${e.no})을 취소할까요?\n취소된 신청은 되돌릴 수 없습니다.`)) return;
+  DB.entries = DB.entries.filter(x => x.id !== id);
+  saveDB(); renderEmpList();
+  toast(`신청(${e.no})이 취소되었습니다.`);
+}
 function copyInviteMsg(id) {
   const e = DB.entries.find(x => x.id === id);
   if (!e) return;
-  const msg = `[APTIV 방문 승인 안내]\n${e.rep.name}님, 방문 승인이 완료되었습니다.\n· 접수번호: ${e.no}\n· 일시: ${e.date} ${e.from}~${e.to}\n· 사업장: ${siteName(e.site)} (${e.zone === 'plant' ? '작업장' : '관리동'})\n· 접견자: ${e.host}\n\n정문 경비실 출입 인증 화면에서 위 접수번호를 입력해 체크인해 주세요.`;
+  const msg = `[APTIV 방문 승인 안내]\n${e.rep.name}님, 방문 승인이 완료되었습니다.\n· 접수번호: ${e.no}\n· 1회 출입용 번호: ${e.pass || ''}\n· 일시: ${e.date} ${e.from}~${e.to}\n· 사업장: ${siteName(e.site)} (${e.zone === 'plant' ? '작업장' : '관리동'})\n· 접견자: ${e.host}\n\n정문 경비실에 부착된 QR을 휴대폰으로 스캔해 열리는 [출입 인증] 화면에서 위 1회 출입용 번호를 입력해 체크인해 주세요.`;
   if (navigator.clipboard) {
     navigator.clipboard.writeText(msg).then(() => toast('방문객 전달용 안내 문구가 복사되었습니다.')).catch(() => alert(msg));
   } else { alert(msg); }
@@ -908,7 +1036,7 @@ function submitDelivery(ev) {
   };
   DB.entries.unshift(entry);
   saveDB();
-  showApplyDone(entry, '납품 방문이 접수되었습니다. 경비실 현장 확인 후 바로 입문 가능합니다.');
+  showApplyDone(entry, '납품 방문이 접수되었습니다.');
 }
 function submitExtReserve(ev) {
   ev.preventDefault();
@@ -925,7 +1053,7 @@ function submitExtReserve(ev) {
   };
   DB.entries.unshift(entry);
   saveDB();
-  showApplyDone(entry, '방문신청서가 접수되었습니다. 관리자 승인 후 QR 조회 화면에서 출입 QR을 확인하세요.');
+  showApplyDone(entry, '방문신청서가 접수되었습니다.');
 }
 function showApplyDone(entry, msg) {
   $('#formDeliveryBox').classList.add('hidden');
@@ -938,12 +1066,25 @@ function showApplyDone(entry, msg) {
       <h2 style="font-size:1.3rem;font-weight:800">${esc(msg)}</h2>
       <div style="display:inline-block;margin:14px 0;padding:8px 18px;background:var(--accent-soft);border:1px dashed var(--accent);border-radius:10px;font-size:18px;font-weight:800;color:#B04A00">${esc(entry.no)}</div>
       <p class="mini">${esc(entry.rep.name)} (${esc(entry.rep.company)}) · ${esc(siteName(entry.site))}</p>
-      ${entry.vtype === 'delivery' ? `<div class="qrbox" style="max-width:260px;margin:16px auto">${qrSvg(entry.qr, 160)}<div class="mini" style="margin-top:6px">${esc(entry.qr)}</div></div>` : ''}
+      <div class="statebox warn blink-banner" id="gateState" style="text-align:left"><b> 경비실 관리자에게 이 화면을 보여주시고 출입 승인을 요청하세요.</b><br>관리자가 승인하면 이 화면에 자동으로 안내가 표시됩니다.</div>
       <div style="display:flex;gap:8px;justify-content:center;margin-top:18px;flex-wrap:wrap">
-        <button class="btn primary" onclick="openKioskWith('${esc(entry.qr)}')">정문 출입 인증 열기</button>
-        <button class="btn" onclick="go('lookup')">QR 조회 화면으로</button>
+        <button class="btn primary" onclick="openKioskWith('${esc(entry.no)}')">출입 인증 화면 열기</button>
+        <button class="btn" onclick="go('lookup')">출입번호 조회 화면으로</button>
       </div>
+      <p class="mini" style="margin-top:10px">이 화면은 승인 상태를 자동으로 확인합니다(3초마다).</p>
     </div>`;
+  clearInterval(window._gateTrack);
+  let tries = 0;
+  window._gateTrack = setInterval(() => {
+    tries++;
+    const e = DB.entries.find(x => x.id === entry.id);
+    const st = $('#gateState');
+    if (st && e && (e.status === 'in' || e.status === 'approved')) {
+      st.className = 'statebox ok';
+      st.innerHTML = `<b>✔ 경비실 승인 완료${e.status === 'in' ? ' · 입문 처리되었습니다' : ''}</b> (${esc(new Date(e.checkinAt || Date.now()).toLocaleString('ko-KR'))})<br>이제 아래 <b>[출입 인증 화면 열기]</b> 버튼을 눌러 체크인 완료 화면을 경비실 관리자에게 보여주세요.<br><b>퇴실 시에는 경비실 관리자에게 퇴실 여부를 말씀해 주세요.</b>`;
+    }
+    if (tries > 600) clearInterval(window._gateTrack);
+  }, 3000);
 }
 
 let SIG_CTX = null;
@@ -979,10 +1120,12 @@ function doLookup() {
         <p class="mini">${esc(e.no)} · ${esc(siteName(e.site))} · ${esc(e.date)} ${esc(e.from)}~${esc(e.to)}</p></div>
         ${badge(e.status)}
       </div>
-      ${e.status === 'wait' ? '<div class="statebox warn">관리자 승인 대기 중입니다. 승인 후 출입 QR이 표시됩니다.</div>' : ''}
+      ${e.status === 'wait' ? '<div class="statebox warn">관리자 승인 대기 중입니다. 승인 후 1회 출입용 번호가 표시됩니다.</div>' : ''}
       ${e.status === 'rejected' ? `<div class="statebox bad">반려되었습니다. 사유: ${esc(e.rejected)}</div>` : ''}
-      ${canQr ? `<div class="qrbox" style="max-width:280px;margin:16px auto">${qrSvg(e.qr, 170)}<div class="mini" style="margin-top:8px;font-weight:800">${esc(e.qr)}</div></div>
-      <button class="btn primary" style="width:100%;margin-top:12px" onclick="openKioskWith('${esc(e.qr)}')">정문 출입 인증(체크인/퇴실) 진행</button>` : ''}
+      ${canQr && e.pass ? `<div class="statebox ok" style="text-align:center"><b>1회 출입용 번호 발급 완료</b><div class="passnum" style="margin-top:10px">${esc(e.pass)}</div><p class="mini" style="margin-top:8px">경비실 QR 스캔 → [출입 인증] 화면에 번호 입력 → 체크인</p></div>
+      <button class="btn primary" style="width:100%;margin-top:12px" onclick="openKioskWith('${esc(e.pass)}')">출입 인증 화면 열기</button>` : ''}
+      ${canQr && !e.pass ? `<div class="statebox warn">납품 · 현장 접수 건은 접수번호로 출입 인증해 주세요.</div>
+      <button class="btn primary" style="width:100%;margin-top:12px" onclick="openKioskWith('${esc(e.no)}')">출입 인증 화면 열기</button>` : ''}
     </div>`;
 }
 
@@ -996,16 +1139,16 @@ function renderKiosk() {
       <div class="kcard">
         <div style="text-align:center;margin-bottom:18px">
           <div style="font-size:36px">📷</div>
-          <h2 style="font-size:1.25rem;font-weight:800;margin-top:6px">접수번호 또는 QR 코드 입력</h2>
-          <p class="mini">발급받은 접수번호(V-...) 또는 QR 코드를 입력하세요.</p>
+          <h2 style="font-size:1.25rem;font-weight:800;margin-top:6px">1회 출입용 번호 입력</h2>
+          <p class="mini">담당 임직원에게 받은 1회 출입용 번호(숫자 6자리) 또는 접수번호(V-...)를 입력하세요.</p>
         </div>
-        <input id="k-input" class="biginput" placeholder="V-20261210-002" onkeydown="if(event.key==='Enter')verifyKiosk()">
-        <button class="btn primary" style="width:100%;margin-top:14px;padding:14px" onclick="verifyKiosk()">인증 조회</button>
+        <input id="k-input" class="biginput" inputmode="numeric" placeholder="예: 482913" onkeydown="if(event.key==='Enter')verifyKiosk()">
+        <button class="btn primary" style="width:100%;margin-top:14px;padding:16px;font-size:15px" onclick="verifyKiosk()">출입 인증 조회</button>
       </div>`;
     return;
   }
   const c = KQ_CODE.toUpperCase();
-  const e = DB.entries.find(x => x.no.toUpperCase() === c || x.qr.toUpperCase() === c);
+  const e = DB.entries.find(x => x.no.toUpperCase() === c || x.qr.toUpperCase() === c || (x.pass && x.pass === c));
   if (!e) {
     st.innerHTML = `<div class="kcard"><div class="statebox bad">일치하는 방문 기록을 찾을 수 없습니다. (${esc(KQ_CODE)})</div><button class="btn" style="width:100%;margin-top:14px" onclick="KQ_CODE='';renderKiosk()">다시 입력</button></div>`;
     return;
@@ -1022,12 +1165,10 @@ function renderKiosk() {
     st.innerHTML = `
       <div class="kcard" style="text-align:center">
         <div style="font-size:42px">🟢</div>
-        <h2 style="font-size:1.3rem;font-weight:800;margin-top:6px">현재 입문 중입니다</h2>
+        <h2 style="font-size:1.3rem;font-weight:800;margin-top:6px">입문 완료 · 출입 유효</h2>
         <p class="mini" style="margin-top:4px">${esc(e.rep.name)} (${esc(e.rep.company)}) · ${esc(siteName(e.site))}</p>
-        <div style="display:flex;gap:8px;margin-top:20px">
-          <button class="btn" style="flex:1" onclick="KQ_CODE='';renderKiosk()">취소</button>
-          <button class="btn dark" style="flex:2;padding:14px" onclick="completeCheckout('${esc(e.id)}')">체크아웃 · 퇴실 처리</button>
-        </div>
+        <div class="statebox ok" style="text-align:left"><b>✔ 체크인 완료</b> (${esc(new Date(e.checkinAt).toLocaleString('ko-KR'))})<br>출입이 허가되었습니다. 접견자 <b>${esc(e.host)}</b>님을 만나러 가세요.<br><b>이 체크인 완료 화면을 경비실 관리자에게 보여주세요.</b><br><br><b>퇴실 시에는 반드시 경비실 관리자에게 퇴실 여부를 말씀해 주세요.</b> 관리자가 확인 후 퇴실 처리합니다. (미통보 시 퇴실 기록이 남지 않습니다)<br>안전한 방문 되세요.</div>
+        <button class="btn" style="width:100%;margin-top:14px" onclick="KQ_CODE='';renderKiosk()">처음으로</button>
       </div>`;
     return;
   }
@@ -1085,27 +1226,119 @@ function completeCheckout(id) {
 function openModal(id) { $('#' + id).classList.add('open'); }
 function closeModal(id) { $('#' + id).classList.remove('open'); }
 function checkAdminPw() {
-  if ($('#pwInput').value !== '1234') return toast('비밀번호가 일치하지 않습니다.');
-  ADM_ON = true; closeModal('pwModal'); go('admin');
-  toast('관리자 모드로 로그인했습니다.');
+  const acc = (DB.admins || []).find(a => a.id === $('#adm-account').value);
+  if (!acc) return toast('관리자 계정을 선택해 주세요.');
+  const all = (DB.admins || []).find(a => a.site === 'all');
+  const inputPw = $('#pwInput').value;
+  const ok = inputPw === acc.pw || (acc.site !== 'all' && all && inputPw === all.pw);
+  if (!ok) return toast('비밀번호가 일치하지 않습니다.');
+  ADM = { on: true, site: acc.site, name: acc.name, dashSite: acc.site, id: acc.id };
+  closeModal('pwModal'); $('#pwInput').value = '';
+  const who = $('#admWho');
+  if (who) { who.style.display = 'inline-flex'; who.textContent = `👤 ${acc.name}${acc.site !== 'all' ? ' · ' + siteName(acc.site) + ' 전용' : ' · 전체 사업장'}`; }
+  const ds = $('#dash-siteFilter');
+  if (ds) { ds.value = acc.site; ds.disabled = acc.site !== 'all'; }
+  const desc = $('#dashScopeDesc');
+  if (desc) desc.textContent = acc.site === 'all' ? '6개 사업장의 방문 및 출입 현황을 통합 모니터링합니다.' : `${siteName(acc.site)}의 방문 및 출입 현황만 표시됩니다.`;
+  go('admin');
+  toast(`${acc.name} 계정으로 로그인했습니다.`);
 }
-function logoutAdmin() { ADM_ON = false; go('home'); toast('관리자 모드가 잠겼습니다.'); }
+function logoutAdmin() {
+  ADM = { on: false, site: 'all', name: '', dashSite: 'all' };
+  const who = $('#admWho'); if (who) { who.style.display = 'none'; who.textContent = ''; }
+  go('home'); toast('관리자 모드가 잠겼습니다.');
+}
 function switchAdmTab(t) {
+  ADM.tab = t;
   $$('#admTabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
-  ['approve', 'log', 'veh', 'qr'].forEach(k => $('#tab-' + k).classList.toggle('hidden', k !== t));
+  ['dash', 'approve', 'lookup', 'log', 'veh', 'qr', 'acct'].forEach(k => $('#tab-' + k).classList.toggle('hidden', k !== t));
+  if (t === 'dash' || t === 'approve' || t === 'log') renderAdmin();
   if (t === 'qr') renderPosterQr();
+  if (t === 'acct') renderAcctTab();
+}
+function renderAcctTab() {
+  const isAll = ADM.site === 'all';
+  $('#acctTitle').textContent = isAll ? '통합 관리자 비밀번호 변경' : '내 비밀번호 변경';
+  $('#acctDesc').textContent = isAll ? '통합 관리자 계정의 비밀번호를 변경합니다.' : `${siteName(ADM.site)} 경비실 계정의 비밀번호를 변경합니다.`;
+  $('#acctAdminCard').style.display = isAll ? '' : 'none';
+  if (isAll) renderAcctAdminList();
+}
+function renderAcctAdminList() {
+  const box = $('#acctAdminList');
+  box.innerHTML = (DB.admins || []).filter(a => a.site !== 'all').map(a => `
+    <div class="appr" style="padding:12px 14px">
+      <div class="am"><b style="font-size:13.5px">${esc(a.name)}</b> <span class="mini">${esc(siteName(a.site))}</span></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <input type="password" id="npw-${esc(a.id)}" placeholder="새 비밀번호" style="border:1px solid var(--line);border-radius:9px;padding:8px 12px;min-width:160px">
+        <button class="btn sm primary" onclick="changeSitePw('${esc(a.id)}')">변경</button>
+      </div>
+    </div>`).join('');
+}
+function changeOwnPw() {
+  const cur = $('#pwOwn-cur').value || '', nw = $('#pwOwn-new').value || '', nw2 = $('#pwOwn-new2').value || '';
+  const me = (DB.admins || []).find(a => a.id === (ADM.id || ''));
+  if (!me) return toast('로그인 정보를 찾을 수 없습니다. 다시 로그인해 주세요.');
+  if (me.pw !== cur) return toast('현재 비밀번호가 일치하지 않습니다.');
+  if (nw.length < 8) return toast('새 비밀번호는 8자 이상이어야 합니다.');
+  if (nw !== nw2) return toast('새 비밀번호 확인이 일치하지 않습니다.');
+  me.pw = nw; saveDB();
+  $('#pwOwn-cur').value = ''; $('#pwOwn-new').value = ''; $('#pwOwn-new2').value = '';
+  toast('비밀번호가 변경되었습니다. 다음 로그인부터 적용됩니다.');
+}
+function changeSitePw(id) {
+  if (ADM.site !== 'all') return toast('통합 관리자만 변경할 수 있습니다.');
+  const a = (DB.admins || []).find(x => x.id === id); if (!a) return;
+  const v = $('#npw-' + id).value || '';
+  if (v.length < 8) return toast('새 비밀번호는 8자 이상이어야 합니다.');
+  a.pw = v; saveDB();
+  $('#npw-' + id).value = '';
+  toast(`${a.name} 비밀번호가 변경되었습니다.`);
 }
 function renderAdmin() {
   const today = dstr();
-  $('#st-wait').textContent = DB.entries.filter(e => e.status === 'wait').length;
-  $('#st-gate').textContent = DB.entries.filter(e => e.status === 'gate').length;
-  $('#st-in').textContent = DB.entries.filter(e => e.status === 'in').length;
-  $('#st-today').textContent = DB.entries.filter(e => e.date === today).length;
+  const scope = e => (ADM.site === 'all' || e.site === ADM.site) && (ADM.dashSite === 'all' || e.site === ADM.dashSite);
+  const scoped = DB.entries.filter(scope);
+
+  /* 대시보드 통계 */
+  $('#db-today').textContent = scoped.filter(e => e.date === today).length;
+  $('#db-in').textContent = scoped.filter(e => e.status === 'in').length;
+  $('#db-wait').textContent = scoped.filter(e => e.status === 'wait').length;
+  $('#db-notout').textContent = scoped.filter(e => e.checkinAt && !e.checkoutAt).length;
+
+  /* 사업장별 현황 */
+  const sites = (ADM.site === 'all' ? SITES : SITES.filter(s => s.id === ADM.site)).filter(s => ADM.dashSite === 'all' || s.id === ADM.dashSite);
+  $('#siteGrid').innerHTML = sites.map(s => {
+    const es = DB.entries.filter(e => e.site === s.id);
+    return `<div class="metric"><small>${esc(s.name)}</small><b>${es.filter(e => e.date === today).length}</b>
+      <div class="mini" style="margin-top:6px;display:flex;gap:10px;flex-wrap:wrap">
+        <span>입문 중 <b style="color:var(--ok)">${es.filter(e => e.status === 'in').length}</b></span>
+        <span>승인 대기 <b style="color:var(--warn)">${es.filter(e => e.status === 'wait').length}</b></span>
+        <span>현장확인 대기 <b style="color:var(--accent)">${es.filter(e => e.status === 'gate').length}</b></span>
+      </div></div>`;
+  }).join('');
+
+  /* 최근 출입 이벤트 */
+  const evLabel = { wait: '방문 신청 접수', gate: '납품 접수 · 현장확인 대기', approved: '승인 · 출입번호 발급', in: '체크인 (입문)', out: '퇴실 처리', rejected: '반려' };
+  const evTs = e => Math.max(e.createdAt || 0, e.approvedAt || 0, e.checkinAt || 0, e.checkoutAt || 0);
+  const evs = scoped.slice().sort((a, b) => evTs(b) - evTs(a)).slice(0, 8);
+  $('#eventList').innerHTML = evs.length ? evs.map(e => `
+    <div class="appr" style="padding:12px 14px">
+      <div class="av" style="width:36px;height:36px;font-size:12px">${esc(e.rep.name.slice(0, 2))}</div>
+      <div class="am"><b style="font-size:13.5px">${esc(siteName(e.site))} · ${esc(e.rep.name)}</b>
+        <div class="meta"><span>${evLabel[e.status] || e.status}</span><span>${esc(new Date(evTs(e)).toLocaleString('ko-KR'))}</span></div>
+      </div>${badge(e.status)}
+    </div>`).join('') : '<div class="statebox info" style="margin:0">최근 출입 이벤트가 없습니다.</div>';
+
+  if (ADM.site !== 'all') {
+    const sf = $('#adm-siteFilter'); if (sf) { sf.value = ADM.site; sf.disabled = true; }
+    const fs2 = $('#f-site'); if (fs2) { fs2.value = ADM.site; fs2.disabled = true; }
+  }
 
   const siteF = $('#adm-siteFilter').value;
-  const pending = DB.entries.filter(e => ['wait', 'gate'].includes(e.status) && (!siteF || e.site === siteF));
-  $('#approveList').innerHTML = pending.length ? pending.map(e => `
-    <div class="appr">
+  const pending = scoped.filter(e => ['wait', 'gate', 'in'].includes(e.status) && (!siteF || e.site === siteF));
+  const waitCnt = pending.filter(e => e.status === 'wait').length;
+  $('#approveList').innerHTML = pending.length ? `${waitCnt ? `<div class="statebox warn blink-banner" style="margin:0 0 12px">🔔 <b>새로운 승인 요청이 ${waitCnt}건 도착했습니다</b> — 아래 대기열에서 승인해 주세요.</div>` : ''}` + pending.map(e => `
+    <div class="appr${e.status === 'wait' ? ' flash-new' : ''}">
       <div class="av" style="${e.status === 'gate' ? 'background:var(--accent)' : ''}">${esc(e.rep.name.slice(0, 2))}</div>
       <div class="am">
         <b>${esc(e.rep.name)}</b> <span class="mini">(${esc(e.rep.company)})</span> ${badge(e.status)}
@@ -1119,15 +1352,22 @@ function renderAdmin() {
         <div class="mini" style="margin-top:4px">목적: ${esc(e.purpose)}</div>
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap">
-        ${e.status === 'wait' ? `<button class="btn sm primary" onclick="admApprove('${esc(e.id)}')">✔ 승인 (QR 발급)</button>` : ''}
+        ${e.status === 'wait' ? `<button class="btn sm primary" onclick="admApprove('${esc(e.id)}')">✔ 승인 (출입번호 발급)</button>` : ''}
         ${e.status === 'gate' ? `<button class="btn sm primary" onclick="admAdmit('${esc(e.id)}')">✔ 현장 확인 · 입문</button>` : ''}
-        <button class="btn sm danger" onclick="admReject('${esc(e.id)}')">반려</button>
+        ${e.status === 'in' ? `<button class="btn sm dark" onclick="admOut('${esc(e.id)}')">퇴실 처리</button>` : ''}
+        ${e.status === 'wait' ? `<button class="btn sm danger" onclick="admReject('${esc(e.id)}')">반려</button>` : ''}
       </div>
-    </div>`).join('') : '<div class="statebox info" style="margin-top:0">현재 승인 또는 현장 확인 대기 중인 건이 없습니다.</div>';
+    </div>`).join('') : '<div class="statebox info" style="margin-top:0">현재 승인 · 현장확인 · 퇴실 대기 건이 없습니다.</div>';
 
   const q = ($('#f-q').value || '').toLowerCase();
   const stF = $('#f-state').value;
-  const logs = DB.entries.filter(e => (!stF || e.status === stF) && (!q || `${e.no}${e.rep.name}${e.rep.company}${e.host}`.toLowerCase().includes(q)));
+  const per = $('#f-period').value;
+  const now = new Date();
+  const monday = new Date(now); monday.setDate(now.getDate() - ((now.getDay() + 6) % 7));
+  const pStart = per === 'day' ? dstr() : per === 'week' ? dstr(monday) : per === 'month' ? dstr().slice(0, 7) + '-01' : per === 'year' ? dstr().slice(0, 4) + '-01-01' : '';
+  const inPeriod = e => !pStart || (e.date >= pStart && e.date <= dstr());
+  const fSite = $('#f-site').value;
+  const logs = scoped.filter(e => (!fSite || e.site === fSite) && inPeriod(e) && (!stF || e.status === stF) && (!q || `${e.no}${e.rep.name}${e.rep.company}${e.host}`.toLowerCase().includes(q)));
   $('#logBody').innerHTML = logs.length ? logs.map(e => `
     <tr>
       <td><b>${esc(e.no)}</b></td>
@@ -1158,8 +1398,9 @@ function renderAdmin() {
 function admApprove(id) {
   const e = DB.entries.find(x => x.id === id); if (!e) return;
   e.status = 'approved'; e.approvedAt = Date.now();
+  e.pass = String(Math.floor(100000 + Math.random() * 900000));
   saveDB(); renderAdmin();
-  toast(`승인 완료! ${e.host}님의 임직원 포털 화면에 QR이 즉시 전달되었습니다.`);
+  toast(`승인 완료! ${e.host}님의 임직원 포털에 1회 출입용 번호(${e.pass})가 발급되었습니다.`);
 }
 function admAdmit(id) {
   const e = DB.entries.find(x => x.id === id); if (!e) return;
@@ -1202,27 +1443,94 @@ function renderPosterQr() {
   const url = `${location.origin}${location.pathname}?plant=${sid}#apply`;
   $('#posterQrBox').innerHTML = `<div style="font-weight:800;font-size:15px;margin-bottom:10px">${esc(siteName(sid))} 외부인 출입 신청</div>${qrSvg(url, 180)}<div class="mini" style="margin-top:8px;word-break:break-all">${esc(url)}</div>`;
 }
+function adminLookup() {
+  const no = $('#al-no').value.trim().toUpperCase();
+  const tail = digits($('#al-tail').value).slice(-4);
+  const box = $('#alResult');
+  if (!no) return toast('접수번호를 입력해 주세요.');
+  const e = DB.entries.find(x => x.no.toUpperCase() === no && (ADM.site === 'all' || x.site === ADM.site));
+  if (!e) { box.innerHTML = '<div class="statebox bad">일치하는 접수번호가 없습니다' + (ADM.site !== 'all' ? ' (본인 사업장 범위)' : '') + '.</div>'; return; }
+  if (tail && digits(e.rep.phone).slice(-4) !== tail) { box.innerHTML = '<div class="statebox bad">휴대전화 뒷 4자리가 일치하지 않습니다.</div>'; return; }
+  const canPass = ['approved', 'gate', 'in'].includes(e.status);
+  box.innerHTML = `
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+        <div><h3 style="font-size:1.1rem;font-weight:800">${esc(e.rep.name)} <span class="mini">(${esc(e.rep.company)})</span></h3>
+        <p class="mini">${esc(e.no)} · ${esc(siteName(e.site))} · ${esc(e.date)} ${esc(e.from)}~${esc(e.to)} · 접견자 ${esc(e.host)}</p></div>
+        ${badge(e.status)}
+      </div>
+      ${e.status === 'wait' ? '<div class="statebox warn">관리자 승인 대기 중입니다.</div>' : ''}
+      ${e.status === 'rejected' ? `<div class="statebox bad">반려되었습니다. 사유: ${esc(e.rejected)}</div>` : ''}
+      ${canPass && e.pass ? `<div class="statebox ok" style="text-align:center"><b>1회 출입용 번호</b><div class="passnum" style="margin-top:10px">${esc(e.pass)}</div></div>` : ''}
+      ${canPass && !e.pass ? `<div class="statebox info">납품 · 현장 접수 건입니다. 접수번호 <b>${esc(e.no)}</b>로 출입 인증해 주세요.</div>` : ''}
+      <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap">
+        ${e.status === 'wait' ? `<button class="btn sm primary" onclick="admApprove('${esc(e.id)}');adminLookup()">✔ 승인 (출입번호 발급)</button>` : ''}
+        ${e.status === 'in' ? `<button class="btn sm dark" onclick="admOut('${esc(e.id)}');adminLookup()">퇴실 처리</button>` : ''}
+      </div>
+    </div>`;
+}
 function exportCsv() {
   const rows = [['접수번호', '방문일', '시작', '종료', '사업장', '방문자', '업체', '연락처', '차량', '접견자', '상태']];
-  DB.entries.forEach(e => rows.push([e.no, e.date, e.from, e.to, siteName(e.site), e.rep.name, e.rep.company, e.rep.phone, e.rep.car, e.host, e.status]));
+  logFiltered().forEach(({ e }) => rows.push([e.no, e.date, e.from, e.to, siteName(e.site), e.rep.name, e.rep.company, e.rep.phone, e.rep.car, e.host, e.status]));
   const csv = '\ufeff' + rows.map(r => r.map(v => `"${String(v || '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
   a.download = `출입대장_${dstr()}.csv`; a.click();
+}
+function logFiltered() {
+  const q = ($('#f-q').value || '').toLowerCase(), stF = $('#f-state').value, siteF = $('#f-site').value, per = $('#f-period').value;
+  const now = new Date();
+  const monday = new Date(now); monday.setDate(now.getDate() - ((now.getDay() + 6) % 7));
+  const pStart = per === 'day' ? dstr() : per === 'week' ? dstr(monday) : per === 'month' ? dstr().slice(0, 7) + '-01' : per === 'year' ? dstr().slice(0, 4) + '-01-01' : '';
+  const inPeriod = e => !pStart || (e.date >= pStart && e.date <= dstr());
+  const perLbl = { day: '일별', week: '주별', month: '월별', year: '연간', all: '전체 기간' };
+  return DB.entries.filter(e => (ADM.site === 'all' || e.site === ADM.site) && (!siteF || e.site === siteF) && inPeriod(e) && (!stF || e.status === stF) && (!q || `${e.no}${e.rep.name}${e.rep.company}${e.host}`.toLowerCase().includes(q)))
+    .map(e => ({ e, perLbl: perLbl[per] || '', siteLbl: siteF ? siteName(siteF) : (ADM.site !== 'all' ? siteName(ADM.site) : '전체 사업장') }));
+}
+function exportPdf() {
+  const rows0 = logFiltered();
+  const logs = rows0.map(r => r.e);
+  const stLbl = { wait: '승인 대기', gate: '현장 확인 대기', approved: '승인 완료', in: '입문 중', out: '퇴실 완료', rejected: '반려' };
+  const title = (rows0[0] ? rows0[0].siteLbl : '출입대장') + ' ' + (rows0[0] ? rows0[0].perLbl : '') + ' 출입대장';
+  const rows = logs.map(e => `<tr><td>${esc(e.no)}</td><td>${esc(e.date)} ${esc(e.from)}~${esc(e.to)}</td><td>${esc(siteName(e.site))}</td><td>${esc(e.rep.name)}</td><td>${esc(e.rep.company)}</td><td>${esc(e.rep.phone)}</td><td>${esc(e.rep.car || '-')}</td><td>${esc(e.host)}</td><td>${stLbl[e.status] || e.status}</td></tr>`).join('');
+  const w = window.open('', '_blank');
+  if (!w) return toast('팝업이 차단되었습니다. 팝업 허용 후 다시 시도해 주세요.');
+  w.document.write(`<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>${title}</title><style>body{font-family:'Malgun Gothic',sans-serif;padding:24px;color:#111}h1{font-size:18px;margin:0 0 4px}p{font-size:11px;color:#555;margin:0 0 10px}table{width:100%;border-collapse:collapse;font-size:10.5px}th,td{border:1px solid #999;padding:5px 7px;text-align:left;word-break:keep-all}th{background:#f0f0f0}@media print{button{display:none}}</style></head><body><h1>${title}</h1><p>생성일시: ${new Date().toLocaleString('ko-KR')} · 총 ${logs.length}건 · APTIV CS Korea 통합출입관리 시스템</p><table><thead><tr><th>접수번호</th><th>방문일시</th><th>사업장</th><th>방문자</th><th>업체</th><th>연락처</th><th>차량</th><th>접견자</th><th>상태</th></tr></thead><tbody>${rows}</tbody></table></body></html>`);
+  w.document.close(); w.focus(); w.print();
 }
 
 (function init() {
   const opts = SITES.map(s => `<option value="${s.id}">${s.name}</option>`).join('');
   ['#emp-site', '#ea-site', '#d-site', '#r-site', '#nv-site', '#qr-site'].forEach(sel => { if ($(sel)) $(sel).innerHTML = opts; });
   $('#adm-siteFilter').innerHTML = '<option value="">전체 사업장</option>' + opts;
+  $('#dash-siteFilter').innerHTML = '<option value="">전체 사업장</option>' + opts;
+  $('#f-site').innerHTML = '<option value="">전체 사업장</option>' + opts;
+  $('#adm-account').innerHTML = (DB.admins || []).map(a => `<option value="${esc(a.id)}">${esc(a.name)}${a.site !== 'all' ? ' · ' + esc(siteName(a.site)) : ''}</option>`).join('');
   $('#r-date').value = dstr();
   $$('#eaZoneBtns button').forEach(b => b.onclick = () => {
     $$('#eaZoneBtns button').forEach(x => x.classList.remove('on'));
     b.classList.add('on'); EA_ZONE = b.dataset.zone;
   });
+  const params = new URLSearchParams(location.search);
+  const plant = params.get('plant');
+  VISITOR_MODE = !!(plant && SITES.some(s => s.id === plant));
+  if (VISITOR_MODE) {
+    document.body.classList.add('visitor-mode');
+    $('#heroStaff').classList.add('hidden');
+    $('#heroVisitor').classList.remove('hidden');
+    $('#tilesStaff').classList.add('hidden');
+    $('#tilesVisitor').classList.remove('hidden');
+    if ($('#visitorSiteBadge')) $('#visitorSiteBadge').textContent = '📍 ' + siteName(plant) + ' 방문';
+  }
+  if (plant && SITES.some(s => s.id === plant)) {
+    ['#ea-site', '#d-site', '#r-site'].forEach(sel => { if ($(sel)) $(sel).value = plant; });
+    const b = $('#plantBanner'); if (b) { b.style.display = 'block'; $('#plantBannerName').textContent = siteName(plant); }
+    go('apply');
+  }
   updateEmpHeader();
   renderView();
 })();
 </script>
+<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>
 </body>
 </html>
