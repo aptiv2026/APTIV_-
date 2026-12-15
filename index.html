@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
   <meta charset="UTF-8" />
-  <!-- BUILD: 2026-12-02 v11 (배차 운행자 준수사항 동의) -->
+  <!-- BUILD: 2026-12-15 v15 (실시간 2초 동기화 · 미연결 운행 관리 · 캘린더 사업장 매칭 · 차단 사유 모달) -->
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>케이유엠(유) 법인차량 AI 통합 관리 | APTIV CS Korea</title>
   <script src="https://cdn.tailwindcss.com"></script>
@@ -498,7 +498,10 @@
                 class="w-8 h-8 rounded-lg bg-white hover:bg-slate-200 border border-slate-300 text-slate-700 font-extrabold">
                 <i class="fa-solid fa-chevron-left text-[11px]"></i>
               </button>
-              <div id="cal-title" class="text-sm font-extrabold text-slate-900">2026년 11월</div>
+              <div class="flex items-center justify-center gap-1.5 min-w-0">
+                <div id="cal-title" class="text-sm font-extrabold text-slate-900 whitespace-nowrap">2026년 11월</div>
+                <span id="cal-filter-tag" class="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 whitespace-nowrap" title="현재 캘린더에 적용된 사업장 필터">전체 사업장</span>
+              </div>
               <div class="flex items-center gap-1.5">
                 <button type="button" onclick="calToday()"
                   class="px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-200 border border-slate-300 text-slate-700 text-[11px] font-extrabold">오늘</button>
@@ -509,8 +512,10 @@
               </div>
             </div>
             <div id="dispatch-calendar-grid" class="grid grid-cols-7 gap-1"></div>
+            <div id="cal-empty-hint" class="hidden rounded-lg bg-amber-50 border border-amber-300 px-2.5 py-2 text-[11px] font-bold text-amber-900 leading-relaxed"></div>
             <p class="text-[11px] text-slate-500 font-bold">
-              각 일자에 <strong>수령시간 · 신청자 · 차량</strong>이 표시됩니다. 색상: 주황=승인대기 / 하늘=승인 / 파랑=운행중 / 초록=반납완료 · [장기] 표시는 24시간 초과 배차
+              각 일자에 <strong>수령시간 · 신청자 · 차량</strong>이 표시됩니다. 색상: 주황=승인대기 / 하늘=승인 / 연파랑=배차 운행중 / 초록=반납완료 · [장기]=24시간 초과 배차<br />
+              <span class="text-blue-700">진한 파랑(점선) = 출발등록으로 <strong>운행중</strong>인 차량</span> · <strong>배차없음</strong> 표시는 배차와 연결되지 않은 출발등록 건입니다.
             </p>
           </div>
 
@@ -1002,6 +1007,10 @@
             class="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 transition">
             2026 운행기록부 (①~⑬)
           </button>
+          <button type="button" id="subtab-btn-unlinked" onclick="switchAdminSub('unlinked')"
+            class="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 transition">
+            미연결 운행
+          </button>
         </div>
 
         <!-- SUB 1: DISPATCH APPROVAL / RETURN Y/N                             -->
@@ -1029,6 +1038,25 @@
             </div>
           </div>
 
+        </div>
+
+        <!-- SUB 1-B: UNLINKED TRIPS (출발등록만 되고 배차와 연결되지 않은 운행) -->
+        <div id="admin-sub-unlinked" class="hidden space-y-5">
+          <div class="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-sm space-y-3">
+            <div class="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-2.5">
+              <div class="min-w-0">
+                <h3 class="text-base font-extrabold text-slate-900">미연결 운행 <span class="text-[11px] font-bold text-slate-500">(출발등록만 되어 배차 대장에 없는 건)</span></h3>
+                <p class="text-[11px] text-slate-600 font-bold mt-1 leading-relaxed">
+                  탭2 「출발 등록」만 하고 배차와 연결하지 않은 운행입니다. 차량 카드·캘린더에는 표시되지만
+                  <b>배차 대장·미반납 집계에는 잡히지 않습니다.</b> 아래에서 <b>기존 배차에 연결</b>하거나
+                  <b>운행 기록으로 배차를 생성</b>하면 대장·캘린더·집계가 한 번에 맞춰집니다.
+                </p>
+              </div>
+              <span id="unlinked-count" class="shrink-0 px-2.5 py-1 rounded-xl bg-rose-100 text-rose-800 text-xs font-extrabold">0건</span>
+            </div>
+            <div id="unlinked-trip-list" class="space-y-2"></div>
+            <div id="unlinked-acked-bar" class="hidden pt-1"></div>
+          </div>
         </div>
 
         <!-- SUB 2: VEHICLE & BUSINESS SITE MANAGEMENT (ADD / EDIT / DELETE) -->
@@ -1896,6 +1924,43 @@
       } catch (e) {}
     }
 
+    /* ── [FIX] 신청이 '저장되지 않은' 사유를 모달로 확실히 알린다 ──
+       기존엔 3.2초 토스트만 떠서, 모바일에서 놓치면 "신청했는데 캘린더에 없다"가 됐음. */
+    window.showBlockModal = function (title, msg, opts) {
+      opts = opts || {};
+      let host = byId('block-modal');
+      if (!host) {
+        host = document.createElement('div');
+        host.id = 'block-modal';
+        host.className = 'fixed inset-0 z-[9998] hidden bg-slate-900/70 backdrop-blur-sm items-center justify-center p-4';
+        host.innerHTML = '<div class="w-full max-w-md bg-white rounded-2xl shadow-2xl overflow-hidden">'
+          + '<div class="flex items-start gap-3 p-4 border-b border-slate-100">'
+          + '  <div class="shrink-0 w-9 h-9 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center"><i class="fa-solid fa-circle-xmark"></i></div>'
+          + '  <div class="min-w-0"><div id="block-modal-title" class="text-sm font-extrabold text-slate-900"></div>'
+          + '  <div id="block-modal-msg" class="text-xs text-slate-600 mt-1 leading-relaxed"></div></div>'
+          + '</div>'
+          + '<div id="block-modal-extra" class="px-4 pb-1 text-[11px] text-slate-600"></div>'
+          + '<div class="p-4"><button type="button" onclick="closeBlockModal()" class="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold">확인했습니다</button></div>'
+          + '</div>';
+        document.body.appendChild(host);
+      }
+      const t = byId('block-modal-title'), m = byId('block-modal-msg'), ex = byId('block-modal-extra');
+      if (t) t.textContent = title || '배차 신청이 접수되지 않았습니다';
+      if (m) m.innerHTML = msg || '';
+      if (ex) {
+        if (opts.extra) { ex.innerHTML = opts.extra; ex.classList.remove('hidden'); }
+        else { ex.innerHTML = ''; ex.classList.add('hidden'); }
+      }
+      host.classList.remove('hidden');
+      host.classList.add('flex');
+      try { document.body.style.overflow = 'hidden'; } catch (e) {}
+    };
+    window.closeBlockModal = function () {
+      const h = byId('block-modal');
+      if (h) { h.classList.add('hidden'); h.classList.remove('flex'); }
+      try { document.body.style.overflow = ''; } catch (e) {}
+    };
+
     function copyTextFallback(text) {
       try {
         if (navigator.clipboard && window.isSecureContext) {
@@ -1966,6 +2031,198 @@
     })();
     let cloudOn = false, cloudTimer = null, applyingRemote = false, lastPushHash = '';
 
+    /* ══════════════════════════════════════════════════════════════════════
+       REALTIME-SYNC v15 (2026-12-15)
+       · 기본 동기화 주기 2초 (1~30초 선택 가능, 기기별 저장)
+       · 매 tick 은 updated_at 스탬프만 조회(수백 바이트) → 실제로 바뀐 경우에만
+         본문(data)을 받아 병합. 모바일 데이터/배터리 부담 없이 2초 체감.
+       · 재렌더 시 포커스·커서 위치·스크롤을 보존해 입력 중에도 끊기지 않음.
+       · 새 배차 신청(관리자) / 승인·반려(신청자)는 토스트로 즉시 알림.
+       ══════════════════════════════════════════════════════════════════════ */
+    const SYNC_KEY = 'kum_sync_interval_ms_v1';
+    const SYNC_DEFAULT_MS = 2000;
+    const SYNC_OPTIONS = [[1000, '1초'], [2000, '2초'], [5000, '5초'], [10000, '10초'], [30000, '30초']];
+    var syncBusy = false, syncFailStreak = 0, lastRemoteStampMs = 0, lastSyncAt = 0, syncOkCount = 0;
+
+    function syncIntervalMs() {
+      var v = 0;
+      try { v = Number(localStorage.getItem(SYNC_KEY) || 0); } catch (e) {}
+      if (!Number.isFinite(v) || v < 1000) v = SYNC_DEFAULT_MS;
+      if (v > 60000) v = 60000;
+      return v;
+    }
+    window.syncIntervalMs = syncIntervalMs;
+
+    /* 재렌더 중 포커스/커서/스크롤 보존 — 2초마다 갱신되어도 입력이 끊기지 않게 */
+    function preserveUI(fn) {
+      var ae = document.activeElement, snap = null;
+      if (ae && ae.id && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT')) {
+        snap = { id: ae.id, tag: ae.tagName };
+        try { snap.s = ae.selectionStart; snap.e2 = ae.selectionEnd; } catch (e) {}
+      }
+      var sx = window.scrollX || 0, sy = window.scrollY || 0;
+      try { fn(); }
+      finally {
+        try { window.scrollTo(sx, sy); } catch (e) {}
+        if (snap) {
+          var el = byId(snap.id);
+          if (el) {
+            try {
+              if (document.activeElement !== el) el.focus({ preventScroll: true });
+              if (snap.s != null && snap.tag !== 'SELECT' && el.setSelectionRange) el.setSelectionRange(snap.s, snap.e2);
+            } catch (e) {}
+          }
+        }
+      }
+    }
+
+    function snapshotForNotify() {
+      var meName = '', meNo = '';
+      try { if (typeof currentUser !== 'undefined' && currentUser) { meName = String(currentUser.name || ''); meNo = String(currentUser.empNo || ''); } } catch (e) {}
+      var pend = {}, mine = {};
+      (state.dispatches || []).forEach(function (d) {
+        if (!d) return;
+        if (d.status === 'pending') pend[d.id] = 1;
+        var isMine = (meNo && String(d.empNo || '') === meNo) || (meName && String(d.requester || '') === meName);
+        if (isMine) mine[d.id] = d.status || '';
+      });
+      return { pend: pend, mine: mine, meName: meName };
+    }
+    function notifyRemoteChanges(before) {
+      if (!before) return;
+      var after = snapshotForNotify();
+      var newPend = Object.keys(after.pend).filter(function (id) { return !before.pend[id]; });
+      var approved = Object.keys(after.mine).filter(function (id) {
+        var b = before.mine[id], a = after.mine[id];
+        return b !== undefined && b !== a && (a === 'approved' || a === 'in_use');
+      });
+      var rejected = Object.keys(after.mine).filter(function (id) {
+        var b = before.mine[id], a = after.mine[id];
+        return b !== undefined && b !== a && a === 'rejected';
+      });
+      try {
+        if (newPend.length && (state.isAdmin || state.isLeader)) {
+          showToast('새 배차 신청 ' + newPend.length + '건이 도착했습니다. (실시간)', 'info');
+        } else if (newPend.length) {
+          showToast('새 배차 신청 ' + newPend.length + '건이 등록되었습니다.', 'info');
+        }
+        if (approved.length) showToast('신청하신 배차 ' + approved.length + '건이 승인되었습니다.', 'success');
+        if (rejected.length) showToast('신청하신 배차 ' + rejected.length + '건이 반려되었습니다.', 'warning');
+      } catch (e) {}
+    }
+
+    function fmtSyncTime(ms) {
+      if (!ms) return '-';
+      try {
+        var d = new Date(ms);
+        return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') + ':' + String(d.getSeconds()).padStart(2, '0');
+      } catch (e) { return '-'; }
+    }
+    function updateSyncBadge(kind) {
+      var box = byId('sync-live-box');
+      if (!box) return;
+      var label = byId('sync-live-label');
+      var dot = byId('sync-dot');
+      var sec = Math.round(syncIntervalMs() / 1000);
+      if (label) label.textContent = (cloudOn ? '실시간 ' + sec + '초' : '오프라인');
+      box.title = '실시간 동기화 ' + sec + '초 주기 · 마지막 동기화 ' + fmtSyncTime(lastSyncAt);
+      box.className = 'flex items-center gap-1 px-2 py-1 rounded-xl bg-slate-900/85 border text-[10px] font-extrabold '
+        + (cloudOn ? 'border-emerald-600/60 text-emerald-300' : 'border-slate-600 text-slate-400');
+      if (dot) {
+        dot.className = 'inline-block w-1.5 h-1.5 rounded-full ' + (cloudOn ? 'bg-emerald-400 sync-dot' : 'bg-slate-500');
+      }
+    }
+
+    function restartSyncLoop() {
+      if (cloudTimer) { try { clearInterval(cloudTimer); } catch (e) {} cloudTimer = null; }
+      if (!cloudOn) return;
+      cloudTimer = setInterval(syncTick, syncIntervalMs());
+      try { updateSyncBadge('idle'); } catch (e) {}
+    }
+    window.restartSyncLoop = restartSyncLoop;
+
+    async function syncTick() {
+      if (syncBusy || !cloudOn) return;
+      if (typeof document !== 'undefined' && document.hidden) return;   /* 화면 꺼짐 중엔 절전 */
+      syncBusy = true;
+      try {
+        await cloudPull(true);
+        await cloudPush();
+        syncFailStreak = 0; syncOkCount++;
+        lastSyncAt = lastSyncAt || Date.now();
+        updateSyncBadge('ok');
+      } catch (e) {
+        syncFailStreak++;
+        if (syncFailStreak === 2) setCloudStatus('bg-slate-900/85 border-amber-500 text-amber-300', '동기화 지연 · 재시도 중');
+        if (syncFailStreak >= 4) {
+          cloudOn = false;
+          if (cloudTimer) { clearInterval(cloudTimer); cloudTimer = null; }
+          updateSyncBadge('fail');
+          autoReconnect();
+        }
+      } finally { syncBusy = false; }
+    }
+    window.syncTick = syncTick;
+
+    window.syncNow = async function (silent) {
+      if (!cloudCfg.url || !cloudCfg.key) { if (!silent) showToast('클라우드 연결이 없습니다. (기기 저장 모드)', 'warning'); return; }
+      try {
+        cloudOn = true;
+        await cloudPull(true, true);
+        await cloudPush();
+        lastSyncAt = Date.now();
+        updateSyncBadge('ok');
+        restartSyncLoop();
+        if (!silent) showToast('동기화 완료 · ' + fmtSyncTime(lastSyncAt), 'success');
+      } catch (e) {
+        if (!silent) showToast('동기화 실패: ' + (e.message || e), 'error');
+      }
+    };
+
+    function initSyncUI() {
+      if (byId('sync-live-box')) { updateSyncBadge('idle'); return; }
+      var cs = byId('cloud-status');
+      if (!cs || !cs.parentNode) return;
+      var st = document.createElement('style');
+      st.textContent = '@keyframes syncPulse{0%,100%{opacity:.35;transform:scale(.82)}50%{opacity:1;transform:scale(1.2)}}'
+        + '.sync-dot{animation:syncPulse 1.5s ease-in-out infinite}';
+      try { document.head.appendChild(st); } catch (e) {}
+      var box = document.createElement('span');
+      box.id = 'sync-live-box';
+      box.className = 'flex items-center gap-1 px-2 py-1 rounded-xl bg-slate-900/85 border border-emerald-600/60 text-emerald-300 text-[10px] font-extrabold cursor-pointer';
+      box.onclick = function (ev) { if (ev && ev.target && ev.target.id === 'sync-interval-select') return; window.syncNow(false); };
+      box.innerHTML = '<span id="sync-dot" class="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400 sync-dot"></span>'
+        + '<span id="sync-live-label">실시간 ' + Math.round(syncIntervalMs() / 1000) + '초</span>'
+        + '<select id="sync-interval-select" title="동기화 주기" class="bg-transparent text-emerald-300 text-[10px] font-extrabold outline-none border-0 p-0">'
+        + SYNC_OPTIONS.map(function (o) { return '<option value="' + o[0] + '" class="text-slate-900">' + o[1] + '</option>'; }).join('')
+        + '</select>';
+      cs.parentNode.insertBefore(box, cs.nextSibling);
+      var sel = byId('sync-interval-select');
+      if (sel) {
+        sel.value = String(syncIntervalMs());
+        sel.onchange = function () {
+          try { localStorage.setItem(SYNC_KEY, String(Number(sel.value) || SYNC_DEFAULT_MS)); } catch (e) {}
+          restartSyncLoop();
+          updateSyncBadge('idle');
+          showToast('동기화 주기를 ' + (Number(sel.value) / 1000) + '초로 변경했습니다.', 'info');
+          window.syncNow(true);
+        };
+      }
+      updateSyncBadge('idle');
+    }
+    window.initSyncUI = initSyncUI;
+    try {
+      document.addEventListener('visibilitychange', function () {
+        if (!document.hidden && cloudOn) { try { syncTick(); } catch (e) {} }
+      });
+      window.addEventListener('focus', function () { if (cloudOn) { try { syncTick(); } catch (e) {} } });
+      window.addEventListener('online', function () { if (cloudOn) { try { syncTick(); } catch (e) {} } });
+    } catch (e) {}
+    setTimeout(initSyncUI, 0);
+    setTimeout(initSyncUI, 400);
+    setTimeout(initSyncUI, 1500);
+    setTimeout(function () { try { updateSyncBadge('idle'); } catch (e) {} }, 1600);
+
     function copySupabaseSQL() {
       const sql = [
         'create table if not exists public.dispatch_state (',
@@ -2012,20 +2269,43 @@
       const payload = JSON.stringify(state);
       if (payload === lastPushHash) return;
       lastPushHash = payload;
-      await cloudApi('/rest/v1/' + (cloudCfg.table || 'dispatch_state') + '?id=eq.main', {
-        method: 'PATCH', body: JSON.stringify({ data: Object.assign({}, state, { __cloudCfg: cloudCfg }), updated_at: new Date().toISOString() })
-      }).catch(async () => {
-        await cloudApi('/rest/v1/' + (cloudCfg.table || 'dispatch_state'), {
-          method: 'POST', body: JSON.stringify([{ id: 'main', data: Object.assign({}, state, { __cloudCfg: cloudCfg }), updated_at: new Date().toISOString() }])
+      const __table = (cloudCfg.table || 'dispatch_state');
+      const __iso = new Date().toISOString();
+      const __data = Object.assign({}, state, { __cloudCfg: cloudCfg });
+      try {
+        await cloudApi('/rest/v1/' + __table + '?id=eq.main', {
+          method: 'PATCH', body: JSON.stringify({ data: __data, updated_at: __iso })
         });
-      });
+      } catch (e) {
+        await cloudApi('/rest/v1/' + __table, {
+          method: 'POST', body: JSON.stringify([{ id: 'main', data: __data, updated_at: __iso }])
+        });
+      }
+      /* 내가 올린 시각을 스탬프로 기억 → 다음 tick 이 내 글을 '변경'으로 오인해
+         불필요하게 재렌더(입력 포커스 손실)하는 것을 방지 */
+      const __ms = Date.parse(__iso) || 0;
+      if (__ms > lastRemoteStampMs) lastRemoteStampMs = __ms;
+      lastSyncAt = Date.now();
+      try { updateSyncBadge('ok'); } catch (e) {}
     }
 
-    async function cloudPull(apply) {
-      if (!cloudOn) return;
-      const rows = await cloudApi('/rest/v1/' + (cloudCfg.table || 'dispatch_state') + '?id=eq.main&select=data,updated_at');
+    async function cloudPull(apply, force) {
+      if (!cloudOn) return false;
+      const __table = (cloudCfg.table || 'dispatch_state');
+      /* ① 스탬프(수백 바이트)만 먼저 확인 → 바뀐 게 없으면 본문을 받지 않는다 */
+      const stampRows = await cloudApi('/rest/v1/' + __table + '?id=eq.main&select=updated_at');
+      if (!stampRows || !stampRows.length) return false;
+      const stampMs = Date.parse(stampRows[0].updated_at || '') || 0;
+      if (!force && !window.__COLD_START__ && stampMs > 0 && stampMs === lastRemoteStampMs) {
+        lastSyncAt = Date.now();
+        try { updateSyncBadge('idle'); } catch (e) {}
+        return false;
+      }
+      /* ② 실제 변경이 있을 때만 본문 수신 */
+      const rows = await cloudApi('/rest/v1/' + __table + '?id=eq.main&select=data,updated_at');
       if (rows && rows.length && rows[0].data) {
         const remote = rows[0].data;
+        const __before = (window.__COLD_START__ ? null : snapshotForNotify());
         if (apply) applyingRemote = true;
         if (window.__COLD_START__) {
           // 최초 접속: 로컬 샘플 대장을 버리고 클라우드 대장으로 시작 (중복 생성 방지)
@@ -2034,8 +2314,20 @@
         } else {
           await mergeRemote(remote);
         }
-        if (apply) { applyingRemote = false; renderAll(); try { saveState(); } catch (e) {} }
+        const __rms = Date.parse(rows[0].updated_at || '') || stampMs;
+        if (__rms > lastRemoteStampMs) lastRemoteStampMs = __rms;
+        if (apply) {
+          applyingRemote = false;
+          /* 입력 중이어도 끊기지 않도록 포커스·커서·스크롤 보존 */
+          preserveUI(function () { renderAll(); });
+          try { saveState(); } catch (e) {}
+          try { notifyRemoteChanges(__before); } catch (e) {}
+        }
+        lastSyncAt = Date.now();
+        try { updateSyncBadge('ok'); } catch (e) {}
+        return true;
       }
+      return false;
     }
 
     function replaceFromRemote(remote) {
@@ -2089,13 +2381,10 @@
         setCloudStatus('bg-slate-900/85 border-emerald-500 text-emerald-300', '클라우드 동기화 ON');
         showToast('클라우드 동기화가 연결되었습니다. 모든 기기에서 같은 대장을 사용합니다.', 'success');
         closeModal('cloud-modal');
-        await cloudPull(true);
+        await cloudPull(true, true);
         await cloudPush();
         if (cloudTimer) clearInterval(cloudTimer);
-        cloudTimer = setInterval(async () => {
-          try { await cloudPull(true); }
-          catch (e2) { cloudOn = false; if (cloudTimer) clearInterval(cloudTimer); cloudTimer = null; autoReconnect(); }
-        }, 7000);
+        cloudTimer = setInterval(syncTick, syncIntervalMs());
       } catch (e) {
         setCloudStatus('bg-slate-900/85 border-rose-500 text-rose-300', '연결 실패');
         showToast('연결 실패: ' + e.message + ' — SQL 실행과 URL/key를 확인해 주세요.', 'error');
@@ -2162,10 +2451,7 @@
       await cloudPull(true).catch(() => {});
       await cloudPush().catch(() => {});
       if (cloudTimer) clearInterval(cloudTimer);
-      cloudTimer = setInterval(async () => {
-        try { await cloudPull(true); }
-        catch (e) { cloudOn = false; if (cloudTimer) clearInterval(cloudTimer); cloudTimer = null; autoReconnect(); }
-      }, 7000);
+      cloudTimer = setInterval(syncTick, syncIntervalMs());
     }
     async function autoReconnect() {
       if (cloudOn || !cloudCfg.url || !cloudCfg.key) return;
@@ -2532,6 +2818,18 @@
         calInit = true;
       }
       title.textContent = `${calYear}년 ${calMonth + 1}월`;
+      /* [FIX] 현재 캘린더가 어느 사업장으로 걸러져 있는지 화면에 표기 */
+      const __fsTag = effSite();
+      const __fsName = isAllSite(__fsTag) ? '전체 사업장'
+        : (((state.sites || []).find(x => x.id === __fsTag) || {}).name || __fsTag);
+      const __tag = byId('cal-filter-tag');
+      if (__tag) {
+        __tag.textContent = __fsName;
+        __tag.className = isAllSite(__fsTag)
+          ? 'text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 whitespace-nowrap'
+          : 'text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-orange-100 text-orange-800 ring-1 ring-orange-300 whitespace-nowrap';
+        __tag.title = '현재 캘린더 사업장 필터: ' + __fsName;
+      }
       const startDow = new Date(calYear, calMonth, 1).getDay();
       const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
       const nowD = new Date();
@@ -2544,12 +2842,17 @@
         const dayStart = parseDateMs(dateStr + 'T00:00:00');
         const dayEnd = parseDateMs(dateStr + 'T23:59:59');
         const items = state.dispatches.filter(d => {
-          if (effSite() !== 'ALL' && d.siteId !== effSite()) return false;
+          if (!dispSiteMatch(d)) return false;
           if (d.status === 'rejected' || d.status === 'cancelled') return false;
           const s = parseDateMs(d.pickup), e = parseDateMs(d.returnAt);
           if (!Number.isFinite(s) || !Number.isFinite(e)) return false;
           return s <= dayEnd && e >= dayStart;
         }).sort((a, b) => String(a.pickup || '').localeCompare(String(b.pickup || '')));
+
+        /* [FIX v13] 배차로 표시되지 않은 '운행중(출발등록)' 기록을 같은 칸에 표시 */
+        const __shownIds = {};
+        items.forEach(d => { __shownIds[d.id] = 1; });
+        const liveTrips = liveTripsInRange(dayStart, dayEnd, __shownIds);
 
         const chips = items.slice(0, 3).map(d => {
           const t = d.dispType || computeDispatchType(d.pickup, d.returnAt);
@@ -2564,29 +2867,85 @@
             ${time ? time + ' ' : ''}${d.requester} · ${carModel}${t === '장기' ? ' [장기]' : ''}
           </div>`;
         }).join('');
-        const more = items.length > 3 ? `<div class="text-[9px] font-extrabold text-slate-400 px-1">+${items.length - 3}건 더</div>` : '';
+        const __dispShown = items.slice(0, 3).length;
+        const __tripShown = Math.min(liveTrips.length, Math.max(1, 3 - __dispShown));
+        const tripChips = liveTrips.slice(0, __tripShown).map(t => {
+          const c = tripCarOf(t);
+          return `<div title="출발등록(운행중) · ${t.driver || ''} · ${c.label} · ${t.origin || ''}→${t.destination || ''} · 출발 ${t.startTime || ''}${t.linkedDispatchId ? '' : ' · 연결된 배차 없음'}"
+            class="px-1 py-0.5 rounded border border-dashed border-blue-800 bg-blue-600 text-white text-[9px] font-extrabold truncate">
+            ${tripChipText(t)}
+          </div>`;
+        }).join('');
+        const __totalCells = items.length + liveTrips.length;
+        const __shownCells = __dispShown + Math.min(liveTrips.length, __tripShown);
+        const more = __totalCells > __shownCells ? `<div class="text-[9px] font-extrabold text-slate-400 px-1">+${__totalCells - __shownCells}건 더</div>` : '';
         html += `
           <div onclick="calDayDetail('${dateStr}')" class="min-h-[76px] rounded-lg border cursor-pointer hover:border-blue-400 transition-colors ${dateStr === nowStr ? 'border-aptiv-accent ring-1 ring-orange-300 bg-orange-50/30' : 'border-slate-200 bg-white'} p-1 space-y-0.5 overflow-hidden">
             <div class="text-[10px] font-extrabold ${dateStr === nowStr ? 'text-orange-600' : 'text-slate-600'}">${day}</div>
-            ${chips}${more}
+            ${chips}${tripChips}${more}
           </div>`;
       }
       grid.innerHTML = html;
+
+      /* [FIX] 이 달 0건인데 다른 사업장에 배차가 있으면 이유를 알려준다 */
+      try {
+        const __ms = parseDateMs(`${calYear}-${String(calMonth + 1).padStart(2, '0')}-01T00:00:00`);
+        const __me = parseDateMs(`${calYear}-${String(calMonth + 1).padStart(2, '0')}-${String(daysInMonth).padStart(2, '0')}T23:59:59`);
+        const __alive = (state.dispatches || []).filter(d => {
+          if (!d || d.status === 'rejected' || d.status === 'cancelled') return false;
+          const a = parseDateMs(d.pickup), b = parseDateMs(d.returnAt);
+          return Number.isFinite(a) && Number.isFinite(b) && a <= __me && b >= __ms;
+        });
+        const __liveCnt = (state.trips || []).filter(t => t && t.status === 'in_use' && tripSiteMatch(t)).length;
+        const __shown = __alive.filter(dispSiteMatch).length + __liveCnt;
+        const __hidden = __alive.length - __shown;
+        const hint = byId('cal-empty-hint');
+        if (hint) {
+          if (__shown === 0 && __hidden > 0) {
+            const __lock = (typeof siteLockId === 'function') ? siteLockId() : '';
+            hint.innerHTML = '<i class="fa-solid fa-circle-info mr-1"></i>'
+              + '<b>' + __fsName + '</b> 배차는 이 달 <b>0건</b>인데, 다른 사업장에 <b>' + __hidden + '건</b>이 있습니다.'
+              + (__lock
+                  ? ' <span class="text-amber-700/70">(소속 사업장 고정 — 전체 보기는 관리자만 가능)</span>'
+                  : ' <button type="button" onclick="showAllSitesCalendar()" class="ml-1 px-2 py-0.5 rounded bg-white border border-sky-300 text-sky-700 font-extrabold hover:bg-sky-50">전체 사업장으로 보기</button>');
+            hint.classList.remove('hidden');
+          } else {
+            hint.classList.add('hidden');
+            hint.innerHTML = '';
+          }
+        }
+      } catch (e) {}
     }
     // --- 캘린더 날짜 클릭 → 그날 배차 상세 모달 ---
     window.closeCalDay = function() { byId('cal-day-modal').classList.add('hidden'); };
     window.calDayDetail = function(dateStr) {
       const dayStart = parseDateMs(dateStr + 'T00:00:00'), dayEnd = parseDateMs(dateStr + 'T23:59:59');
       const items = state.dispatches.filter(d => {
-        if (effSite() !== 'ALL' && d.siteId !== effSite()) return false;
+        if (!dispSiteMatch(d)) return false;
         if (d.status === 'rejected' || d.status === 'cancelled') return false;
         const s = parseDateMs(d.pickup), e2 = parseDateMs(d.returnAt);
         if (!Number.isFinite(s) || !Number.isFinite(e2)) return false;
         return s <= dayEnd && e2 >= dayStart;
       }).sort((a, b) => String(a.pickup || '').localeCompare(String(b.pickup || '')));
-      byId('cal-day-title').textContent = `${dateStr} 배차 상세 (${items.length}건)`;
+      /* [FIX v13] 운행중(출발등록) 기록도 상세에 포함 */
+      const __dIds = {};
+      items.forEach(d => { __dIds[d.id] = 1; });
+      const liveTrips = liveTripsInRange(dayStart, dayEnd, __dIds);
+      byId('cal-day-title').textContent = `${dateStr} 배차 상세 (${items.length + liveTrips.length}건)`;
       const ST = { pending: ['대기승인', 'bg-amber-100 text-amber-900'], approved: ['승인', 'bg-blue-100 text-blue-900'], in_use: ['운행중', 'bg-sky-100 text-sky-900'], returned: ['반납', 'bg-emerald-100 text-emerald-900'] };
-      byId('cal-day-body').innerHTML = items.length ? items.map(d => {
+      const __tripCards = liveTrips.map(t => {
+        const c = tripCarOf(t);
+        return `<div class="rounded-xl border-2 border-dashed border-blue-400 bg-blue-50/60 p-3">
+          <div class="flex justify-between gap-2 items-center">
+            <b class="text-xs text-slate-900 truncate">${c.model} <span class="font-mono text-blue-700">${c.plate}</span></b>
+            <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-blue-600 text-white whitespace-nowrap">운행중</span>
+          </div>
+          <div class="text-[11px] text-slate-600 mt-1.5">🚗 출발 ${t.startTime || '-'} · ${t.origin || '-'} → ${t.destination || '-'}</div>
+          <div class="text-[11px] text-slate-600">👤 ${t.driver || ''}${t.dept ? ' · ' + t.dept : ''} · 출발 전 계기판 ${fmtNum(t.startOdo)} km</div>
+          <div class="text-[11px] ${t.linkedDispatchId ? 'text-slate-500' : 'text-rose-600 font-extrabold'}">${t.linkedDispatchId ? '🔗 배차와 연결된 운행' : '⚠ 배차 없이 출발등록된 운행 — 배차 대장에 없습니다'}</div>
+        </div>`;
+      }).join('');
+      byId('cal-day-body').innerHTML = (items.length || liveTrips.length) ? items.map(d => {
         const tag = ST[d.status] || ['-', 'bg-slate-100 text-slate-700'];
         const car = String(d.vehicleLabel || '').split(' (')[0], plate = (String(d.vehicleLabel || '').match(/\(([^)]+)\)/) || ['', ''])[1];
         return `<div class="rounded-xl border border-slate-200 p-3">
@@ -2598,7 +2957,7 @@
           <div class="text-[11px] text-slate-600">👤 ${d.requester || ''}${d.dept ? ' · ' + d.dept : ''}${d.passengers ? ' · 탑승: ' + d.passengers : ''}</div>
           <div class="text-[11px] text-slate-600">📍 ${d.destination || d.purpose || '-'}${d.manager ? ' · 담당: ' + d.manager : ''}${d.siteName ? ' · ' + d.siteName : ''}</div>
         </div>`;
-      }).join('') : '<div class="py-10 text-center text-sm text-slate-400">이 날 등록된 배차가 없습니다.</div>';
+      }).join('') + __tripCards : '<div class="py-10 text-center text-sm text-slate-400">이 날 등록된 배차가 없습니다.</div>';
       byId('cal-day-modal').classList.remove('hidden');
     };
 
@@ -2841,7 +3200,14 @@
     function getVehicleConflict(carId, pTs, rTs) {
       const activeTrip = state.trips.find(t => t.vehicleId === carId && t.status === 'in_use');
       if (activeTrip) {
-        return { type: 'in_use', label: `${activeTrip.driver}님이 ${activeTrip.destination} 운행중` };
+        /* [FIX v13] 배차와 연결되지 않은 출발등록이면 사유를 함께 알린다 */
+        const hasLinked = !!(activeTrip.linkedDispatchId && (state.dispatches || []).some(function (x) { return x && x.id === activeTrip.linkedDispatchId; }));
+        return {
+          type: 'in_use',
+          label: `${activeTrip.driver}님이 ${activeTrip.destination} 운행중`,
+          tripNoDispatch: !hasLinked,
+          tripId: activeTrip.id
+        };
       }
       const hasRange = Number.isFinite(pTs) && Number.isFinite(rTs) && rTs > pTs;
       const booking = state.dispatches.find(d => {
@@ -2915,7 +3281,8 @@
 
         if (conflict && conflict.type === 'in_use') {
           statusTag = `<span class="px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 text-[10px] font-extrabold shrink-0">운행중</span>`;
-          detailLine = `<span class="text-blue-700 font-bold">${conflict.label}</span>`;
+          detailLine = `<span class="text-blue-700 font-bold">${conflict.label}</span>`
+            + (conflict.tripNoDispatch ? ' <span class="text-rose-600 font-extrabold">· 배차없음</span>' : '');
         } else if (conflict) {
           statusTag = `<span class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px] font-extrabold shrink-0">일정 중복</span>`;
           detailLine = `<span class="text-rose-700 font-bold">${conflict.label}</span>`;
@@ -3019,6 +3386,13 @@
       if (!agreeBox || !agreeBox.checked) {
         showToast('차량 운행 전 「운행자 준수사항」을 확인하고 동의해 주세요.', 'error');
         window.flagDispatchTerms();
+        try {
+          showBlockModal(
+            '배차 신청이 접수되지 않았습니다',
+            '아래 <b>「운행자 준수사항」</b>에 동의하지 않아 신청이 저장되지 않았습니다.<br>동의 체크 후 다시 제출해 주세요.',
+            {}
+          );
+        } catch (e) {}
         return;
       }
       const siteId = byId('disp-site')?.value || '';
@@ -3050,6 +3424,20 @@
       const conflict = getVehicleConflict(car.id, pTs, rTs);
       if (conflict && !state.isAdmin) {
         showToast(`중복 신청 불가: ${conflict.label} 일정과 겹칩니다. 다른 차량이나 시간을 선택해 주세요.`, 'error');
+        /* [FIX] 저장 자체가 안 되므로 반드시 모달로 알린다 + 대체 차량 제시 */
+        try {
+          const __alts = (state.vehicles || []).filter(v => v && v.siteId === car.siteId && v.id !== car.id && !getVehicleConflict(v.id, pTs, rTs));
+          const __altHtml = __alts.length
+            ? '<div class="text-[11px] font-extrabold text-slate-700 mb-1">대신 배차 가능한 차량</div>'
+              + __alts.map(v => '<button type="button" onclick="closeBlockModal();selectVehicleInForm(\'' + v.id + '\')" class="w-full text-left px-2.5 py-2 rounded-lg bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-[11px] font-extrabold text-emerald-800 mb-1">' + v.model + ' (' + v.plate + ') 선택</button>').join('')
+            : '<div class="text-[11px] font-bold text-rose-700">이 사업장에 대체 가능한 차량이 없습니다. 수령/반납 시간을 조정하거나 관리자에게 문의해 주세요.</div>';
+          showBlockModal(
+            '배차 신청이 접수되지 않았습니다',
+            '<b>' + car.model + ' (' + car.plate + ')</b> 차량이 <b>' + conflict.label + '</b> 상태입니다.<br>'
+              + '이 상태에서는 신청이 저장되지 않으므로 <b>배차 대장·캘린더에도 표시되지 않습니다.</b>',
+            { extra: __altHtml }
+          );
+        } catch (e) {}
         return;
       }
       if (conflict) {
@@ -3520,12 +3908,30 @@
       if (editId) {
         const car = state.vehicles.find(v => v.id === editId);
         if (car) {
+          const __prevSite = car.siteId;
           car.siteId = site.id;
           car.siteName = site.name;
           car.model = model;
           car.plate = plate;
           car.fuelType = fuelType;
           car.odometer = Number.isFinite(odometer) ? odometer : 0;
+          /* [FIX] 사업장이 바뀌면 기존 배차·운행일지의 사업장도 함께 이동
+             (예전엔 차량만 옮겨져 배차가 원래 사업장 캘린더에만 남았다) */
+          if (__prevSite !== site.id) {
+            let __movedDisp = 0;
+            (state.dispatches || []).forEach(function (dd) {
+              if (dd && dd.vehicleId === car.id) { dd.siteId = site.id; dd.siteName = site.name; __movedDisp++; }
+            });
+            (state.trips || []).forEach(function (tt) {
+              if (tt && tt.vehicleId === car.id) tt.siteName = site.name;
+            });
+            (state.fuels || []).forEach(function (ff) {
+              if (ff && ff.vehicleId === car.id) ff.siteName = site.name;
+            });
+            if (__movedDisp > 0) {
+              showToast(`기존 배차 ${__movedDisp}건도 ${site.name} 소속으로 함께 이동했습니다.`, 'info');
+            }
+          }
           showToast(`[${model} ${plate}] 정보가 수정되었습니다.`, 'success');
         }
       } else {
@@ -3964,6 +4370,84 @@
     function isAllSite(id) { return !id || id === 'ALL' || id === 'all'; }
     function vehSiteOk(sid) { const e = effSite(); return isAllSite(e) || sid === e; }
 
+    /* ── [FIX 2026-12-15] 배차 사업장 매칭 ───────────────────────────
+       기존: d.siteId !== effSite() 만 비교 → 차량 사업장 이관·과거 데이터처럼
+             siteId 가 어긋난 배차는 '저장은 됐지만' 캘린더·대장에서 조용히 사라졌음.
+       개선: ① 배차의 siteId → ② 연결 차량의 소속 사업장 → ③ 사업장명 순으로 판정. */
+    function dispSiteMatch(d) {
+      if (!d) return false;
+      const s = effSite();
+      if (isAllSite(s)) return true;
+      if (d.siteId === s) return true;
+      const car = (state.vehicles || []).find(function (v) { return v && v.id === d.vehicleId; });
+      if (car && car.siteId === s) return true;
+      const nm = ((state.sites || []).find(function (x) { return x && x.id === s; }) || {}).name;
+      return !!nm && d.siteName === nm;
+    }
+    window.dispSiteMatch = dispSiteMatch;
+
+    /* ── [FIX 2026-12-15 v13] '운행중' 표시의 데이터 소스 불일치 해결 ──────
+       차량 가용 카드는 state.trips(status:'in_use')로 '오광식님이 충주 운행중'을
+       보여주는데, 캘린더는 state.dispatches 만 그렸다.
+       → 배차 없이 '출발 등록'만 한 건(또는 예전 배차와 연결되지 않은 운행)은
+         카드에는 뜨는데 캘린더에는 아무것도 안 보였다.
+       이제 운행중 기록을 캘린더 칩·날짜 상세에 함께 표시한다(중복은 자동 제거). */
+    function parseTripMs(v) {
+      if (!v) return NaN;
+      const str = String(v).trim();
+      if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(str)) return parseDateMs(str.replace(' ', 'T'));
+      if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return parseDateMs(str + 'T00:00:00');
+      return parseDateMs(str);
+    }
+    function tripSiteMatch(t) {
+      if (!t) return false;
+      const s = effSite();
+      if (isAllSite(s)) return true;
+      const car = (state.vehicles || []).find(function (v) { return v && v.id === t.vehicleId; });
+      if (car && car.siteId === s) return true;
+      const nm = ((state.sites || []).find(function (x) { return x && x.id === s; }) || {}).name;
+      return !!nm && t.siteName === nm;
+    }
+    window.liveTripsInRange = function (rangeStart, rangeEnd, shownDispatchIds) {
+      const nowMs = Date.now();
+      const shown = shownDispatchIds || {};
+      return (state.trips || []).filter(function (t) {
+        if (!t || t.status !== 'in_use') return false;
+        if (!tripSiteMatch(t)) return false;
+        if (t.linkedDispatchId && shown[t.linkedDispatchId]) return false;   /* 이미 배차로 표시됨 */
+        const st = parseTripMs(t.startTime);
+        const st2 = Number.isFinite(st) ? st : parseTripMs(t.date);
+        if (!Number.isFinite(st2)) return false;
+        const en = Math.max(st2, nowMs);   /* 운행중이면 '지금'까지 이어지는 것으로 계산 */
+        return st2 <= rangeEnd && en >= rangeStart;
+      });
+    };
+    function tripCarOf(t) {
+      const car = (state.vehicles || []).find(function (v) { return v && v.id === t.vehicleId; }) || {};
+      return {
+        model: String(car.model || t.plate || '차량').split(' (')[0],
+        plate: car.plate || t.plate || '',
+        label: (car.model || t.plate || '차량') + (car.plate ? ' (' + car.plate + ')' : '')
+      };
+    }
+    function tripChipText(t) {
+      const c = tripCarOf(t);
+      const hhmm = String(t.startTime || '').slice(11, 16);
+      return (hhmm ? hhmm + ' ' : '') + (t.driver || '운행자') + ' · ' + c.model + (t.linkedDispatchId ? '' : ' · 배차없음');
+    }
+
+    window.showAllSitesCalendar = function () {
+      try {
+        if (typeof siteLockId === 'function' && siteLockId()) {
+          showToast('소속 사업장으로 고정되어 전체 보기는 관리자만 가능합니다.', 'warning');
+          return;
+        }
+      } catch (e) {}
+      state.selectedSiteId = 'ALL';
+      try { saveState(); } catch (e) {}
+      renderAll();
+    };
+
     /* ── 사업장 잠금(소속 사업장 로그인 / 관리자 사업장 지정) 판별 ── */
     function siteLockId() {
       if (!state.isAdmin && typeof currentUser !== 'undefined' && currentUser && currentUser.siteId
@@ -4090,7 +4574,7 @@
       const unreturnedCount = state.dispatches.filter(d => {
         if (d.returned !== 'N' || ['rejected', 'pending', 'cancelled'].includes(d.status)) return false;
         if (effSite() === 'ALL') return true;
-        return vehSiteOk(d.siteId);
+        return dispSiteMatch(d);
       }).length;
 
       if (byId('kpi-site-cars')) byId('kpi-site-cars').textContent = `${scopedCars.length}대`;
@@ -4195,14 +4679,24 @@
       const q = (byId('disp-search-input')?.value || '').trim().toLowerCase();
 
       const filtered = state.dispatches.filter(d => {
-        if (effSite() !== 'ALL' && d.siteId !== effSite()) return false;
+        if (!dispSiteMatch(d)) return false;
         if (!q) return true;
         return [d.requester, d.passengers, d.vehicleLabel, d.purpose, d.destination, d.dept, d.manager, d.siteName, d.remark]
           .some(field => String(field || '').toLowerCase().includes(q));
       });
 
       if (filtered.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="10" class="py-8 text-center text-slate-400">표시할 배차 신청 내역이 없습니다.</td></tr>`;
+        /* [FIX] 빈 이유를 명시: 현재 사업장 0건 + 다른 사업장에 N건 */
+        const __fs0 = effSite();
+        const __fs0Name = isAllSite(__fs0) ? '전체 사업장'
+          : (((state.sites || []).find(x => x.id === __fs0) || {}).name || __fs0);
+        const __hiddenElsewhere = (state.dispatches || []).filter(d => d && d.status !== 'cancelled' && !dispSiteMatch(d)).length;
+        tbody.innerHTML = `<tr><td colspan="10" class="py-8 text-center text-slate-400 text-sm">`
+          + (q ? '검색 조건에 해당하는 배차가 없습니다.' : String(__fs0Name) + ' 배차 신청 내역이 없습니다.')
+          + (__hiddenElsewhere
+              ? `<div class="mt-1.5 text-[11px] font-extrabold text-amber-700">다른 사업장에 ${__hiddenElsewhere}건이 있습니다. 상단 사업장을 '전체 사업장'으로 바꿔 확인해 주세요.</div>`
+              : '')
+          + `</td></tr>`;
         return;
       }
 
@@ -4421,6 +4915,242 @@
       try { renderAdminTab(); } catch (e) { try { renderAll(); } catch (e2) {} }
     }
 
+    /* =====================================================================
+       [NEW 2026-12-15 v14] 미연결 운행 관리 — 출발등록만 된 운행을 배차로 사후 연결
+       ===================================================================== */
+    window.__showAckedTrips = false;
+
+    function tripToInputDt(v) {
+      const str = String(v || '').trim();
+      if (!str) return '';
+      if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(str)) return str.slice(0, 16);
+      if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(str)) return str.replace(' ', 'T').slice(0, 16);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str + 'T00:00';
+      return '';
+    }
+    function tripIsOrphan(t) {
+      if (!t || !t.linkedDispatchId) return true;
+      return !(state.dispatches || []).some(function (d) { return d && d.id === t.linkedDispatchId; });
+    }
+    function tripStatusLabel(t) {
+      if (!t) return '-';
+      if (t.status === 'in_use') return '운행중';
+      if (t.status === 'completed') return '마감완료';
+      return t.status || '-';
+    }
+    function siteIdOfTrip(t) {
+      const car = (state.vehicles || []).find(function (v) { return v && v.id === t.vehicleId; });
+      if (car && car.siteId) return car.siteId;
+      const byName = (state.sites || []).find(function (x) { return x && x.name === t.siteName; });
+      return byName ? byName.id : (state.sites[0] || {}).id || '';
+    }
+    /* 같은 차량 · 같은 날 겹치는 배차를 후보로 (출발시각과 가까운 순) */
+    function tripLinkCandidates(t) {
+      const tStart = parseTripMs(t.startTime) || parseTripMs(t.date);
+      const dayStart = parseTripMs(String(t.date || '').split(' ')[0] + 'T00:00:00');
+      const dayEnd = parseTripMs(String(t.date || '').split(' ')[0] + 'T23:59:59');
+      return (state.dispatches || []).filter(function (d) {
+        if (!d || d.status === 'cancelled' || d.status === 'rejected') return false;
+        if (t.vehicleId && d.vehicleId && d.vehicleId !== t.vehicleId) return false;
+        const ds = parseDateMs(d.pickup), de = parseDateMs(d.returnAt);
+        if (!Number.isFinite(ds) || !Number.isFinite(de) || !Number.isFinite(dayStart)) return false;
+        if (ds > dayEnd || de < dayStart) return false;
+        const used = (state.trips || []).some(function (x) { return x && x !== t && x.linkedDispatchId === d.id; });
+        return !used;
+      }).sort(function (a, b) {
+        return Math.abs(parseDateMs(a.pickup) - tStart) - Math.abs(parseDateMs(b.pickup) - tStart);
+      });
+    }
+
+    function renderUnlinkedTrips() {
+      const host = byId('unlinked-trip-list');
+      const cnt = byId('unlinked-count');
+      const bar = byId('unlinked-acked-bar');
+      const btn = byId('subtab-btn-unlinked');
+      if (!host) return;
+
+      const live = (state.trips || []).filter(function (t) { return t && (t.status === 'in_use' || t.status === 'completed'); });
+      const inScope = function (t) { return isAllSite(effSite()) ? true : tripSiteMatch(t); };
+      const unlinkedAll = live.filter(function (t) { return tripIsOrphan(t) && inScope(t); });
+      const visible = unlinkedAll.filter(function (t) { return !t.noDispatchAck || window.__showAckedTrips; });
+      const acked = unlinkedAll.filter(function (t) { return !!t.noDispatchAck; }).length;
+
+      if (cnt) {
+        cnt.textContent = visible.length + '건';
+        cnt.className = visible.length
+          ? 'shrink-0 px-2.5 py-1 rounded-xl bg-rose-100 text-rose-800 text-xs font-extrabold'
+          : 'shrink-0 px-2.5 py-1 rounded-xl bg-emerald-100 text-emerald-800 text-xs font-extrabold';
+      }
+      if (btn) {
+        btn.innerHTML = '미연결 운행'
+          + (visible.length ? '<span class="ml-1 px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-extrabold">' + visible.length + '</span>' : '');
+      }
+      if (bar) {
+        if (acked) {
+          bar.classList.remove('hidden');
+          bar.innerHTML = '<span class="text-[11px] font-bold text-slate-500">제외 처리된 운행 ' + acked + '건</span>'
+            + '<button type="button" onclick="toggleAckedTrips()" class="ml-2 px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-extrabold text-slate-700">'
+            + (window.__showAckedTrips ? '숨기기' : '보기') + '</button>';
+        } else { bar.classList.add('hidden'); bar.innerHTML = ''; }
+      }
+
+      if (!visible.length) {
+        host.innerHTML = '<div class="py-10 text-center rounded-xl bg-emerald-50 border border-emerald-200">'
+          + '<div class="text-sm font-extrabold text-emerald-800"><i class="fa-solid fa-circle-check mr-1"></i>미연결 운행이 없습니다</div>'
+          + '<div class="text-[11px] font-bold text-emerald-700 mt-1">모든 출발등록 운행이 배차와 연결되어 있습니다.</div></div>';
+        return;
+      }
+
+      host.innerHTML = visible.map(function (t) {
+        const car = (state.vehicles || []).find(function (v) { return v && v.id === t.vehicleId; }) || {};
+        const model = car.model || t.plate || '차량';
+        const plate = car.plate || t.plate || '';
+        const cands = tripLinkCandidates(t);
+        const stCls = t.status === 'in_use' ? 'bg-blue-600 text-white' : 'bg-slate-500 text-white';
+        const isOrphanLinked = !!t.linkedDispatchId;
+        const opts = cands.map(function (d, i) {
+          const st = d.status === 'pending' ? '대기' : d.status === 'in_use' ? '운행중' : d.status === 'returned' ? '반납' : '승인';
+          return '<option value="' + d.id + '">' + (i === 0 ? '★ ' : '') + fmtShortDt(d.pickup) + '~' + fmtShortDt(d.returnAt)
+            + ' · ' + (d.requester || '') + ' · ' + st + ' · ' + (d.purpose || d.destination || '') + '</option>';
+        }).join('');
+
+        return '<div class="rounded-xl border-2 ' + (t.status === 'in_use' ? 'border-blue-300 bg-blue-50/40' : 'border-slate-200 bg-slate-50') + ' p-3 space-y-2">'
+          + '<div class="flex flex-wrap items-start justify-between gap-2">'
+          + '  <div class="min-w-0">'
+          + '    <div class="text-xs font-extrabold text-slate-900 truncate">' + model + ' <span class="font-mono text-blue-700">' + plate + '</span>'
+          + '      <span class="ml-1 px-1.5 py-0.5 rounded-full ' + stCls + ' text-[10px] font-extrabold">' + tripStatusLabel(t) + '</span>'
+          + '      <span class="ml-1 px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-extrabold">배차없음</span>'
+          + (isOrphanLinked ? '      <span class="ml-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-extrabold">연결 배차 삭제됨</span>' : '')
+          + '    </div>'
+          + '    <div class="text-[11px] text-slate-600 font-bold mt-1">🚗 ' + (t.startTime || t.date || '') + (t.endTime ? ' ~ ' + String(t.endTime).slice(11, 16) : ' (운행중)')
+          + ' · ' + (t.origin || t.siteName || '-') + ' → ' + (t.destination || '-') + '</div>'
+          + '    <div class="text-[11px] text-slate-600">👤 ' + (t.driver || '-') + (t.dept ? ' · ' + t.dept : '') + (t.purpose ? ' · ' + t.purpose : '')
+          + ' · 출발 전 ' + (typeof fmtNum === 'function' ? fmtNum(t.startOdo) : t.startOdo) + ' km'
+          + (t.endOdo ? ' → 반납 ' + fmtNum(t.endOdo) + ' km' : '') + '</div>'
+          + '  </div>'
+          + '</div>'
+          + (cands.length
+              ? '<div class="flex flex-wrap items-center gap-1.5">'
+                + '<select id="link-sel-' + t.id + '" class="flex-1 min-w-[220px] px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px] font-bold text-slate-800">' + opts + '</select>'
+                + '<button type="button" onclick="linkTripToDispatch(\'' + t.id + '\')" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold">이 배차에 연결</button>'
+                + '<button type="button" onclick="createDispatchFromTrip(\'' + t.id + '\')" class="px-2.5 py-1.5 rounded-lg bg-aptiv-navy hover:bg-slate-800 text-white text-[11px] font-extrabold">새 배차로 생성</button>'
+                + '</div>'
+              : '<div class="flex flex-wrap items-center gap-1.5">'
+                + '<span class="text-[11px] font-bold text-slate-500">같은 날 연결할 배차가 없습니다.</span>'
+                + '<button type="button" onclick="createDispatchFromTrip(\'' + t.id + '\')" class="px-2.5 py-1.5 rounded-lg bg-aptiv-navy hover:bg-slate-800 text-white text-[11px] font-extrabold">운행 기록으로 배차 생성</button>'
+                + '</div>')
+          + '<div class="flex items-center gap-1.5 pt-0.5">'
+          + (t.noDispatchAck
+              ? '<button type="button" onclick="ackUnlinkedTrip(\'' + t.id + '\', false)" class="px-2 py-0.5 rounded bg-slate-200 hover:bg-slate-300 text-slate-700 text-[10px] font-extrabold">제외 복구</button>'
+              : '<button type="button" onclick="ackUnlinkedTrip(\'' + t.id + '\', true)" class="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-500 text-[10px] font-bold">배차 불필요(제외)</button>')
+          + '</div>'
+          + '</div>';
+      }).join('');
+    }
+    window.renderUnlinkedTrips = renderUnlinkedTrips;
+    window.toggleAckedTrips = function () {
+      window.__showAckedTrips = !window.__showAckedTrips;
+      try { renderUnlinkedTrips(); } catch (e) {}
+    };
+    window.ackUnlinkedTrip = function (tripId, ack) {
+      if (!state.isAdmin && !state.isLeader) return;
+      const t = (state.trips || []).find(function (x) { return x.id === tripId; });
+      if (!t) return;
+      t.noDispatchAck = !!ack;
+      t.noDispatchAckAt = ack ? new Date().toISOString().slice(0, 16).replace('T', ' ') : '';
+      try { saveState(); } catch (e) {}
+      try { renderAdminTab(); } catch (e) {}
+      showToast(ack ? '이 운행을 미연결 목록에서 제외했습니다.' : '제외를 해제했습니다.', 'info');
+    };
+
+    /* 기존 배차에 사후 연결: 운행 상태에 맞춰 배차 상태·반납여부 동기화 */
+    window.linkTripToDispatch = function (tripId, dispIdArg) {
+      if (!state.isAdmin && !state.isLeader) return;
+      const t = (state.trips || []).find(function (x) { return x.id === tripId; });
+      if (!t) { showToast('운행 기록을 찾을 수 없습니다.', 'error'); return; }
+      const sel = byId('link-sel-' + tripId);
+      const dispId = dispIdArg || (sel && sel.value) || '';
+      if (!dispId) { showToast('연결할 배차를 선택해 주세요.', 'warning'); return; }
+      const d = (state.dispatches || []).find(function (x) { return x.id === dispId; });
+      if (!d) { showToast('배차를 찾을 수 없습니다.', 'error'); return; }
+      if (t.vehicleId && d.vehicleId && t.vehicleId !== d.vehicleId) {
+        showToast('차량이 다른 배차에는 연결할 수 없습니다.', 'error'); return;
+      }
+
+      t.linkedDispatchId = d.id;
+      t.noDispatchAck = false;
+      if (t.status === 'in_use') {
+        d.status = 'in_use';
+        d.returned = 'N';
+        const car = (state.vehicles || []).find(function (v) { return v && v.id === t.vehicleId; });
+        if (car) { car.status = 'in_use'; car.activeTripId = t.id; }
+      } else if (t.status === 'completed') {
+        d.status = 'returned';
+        d.returned = 'Y';
+        d.returnedAt = t.endTime || '';
+      }
+      try { saveState(); } catch (e) {}
+      try { renderAll(); } catch (e) {}
+      showToast('[' + (t.driver || '운행') + '] 운행을 배차 「' + (d.requester || '') + ' · ' + fmtShortDt(d.pickup) + '」에 연결했습니다.', 'success');
+    };
+
+    /* 운행 기록으로 배차 신규 생성 후 연결 */
+    window.createDispatchFromTrip = function (tripId) {
+      if (!state.isAdmin && !state.isLeader) return;
+      const t = (state.trips || []).find(function (x) { return x.id === tripId; });
+      if (!t) { showToast('운행 기록을 찾을 수 없습니다.', 'error'); return; }
+      if (!confirm((t.driver || '운행자') + '님의 출발등록 기록으로 배차를 생성할까요?\n운행 ' + (t.startTime || t.date) + ' · ' + (t.origin || '') + ' → ' + (t.destination || ''))) return;
+
+      const car = (state.vehicles || []).find(function (v) { return v && v.id === t.vehicleId; }) || {};
+      const siteId = siteIdOfTrip(t);
+      const site = (state.sites || []).find(function (x) { return x && x.id === siteId; }) || state.sites[0] || {};
+      const pickup = tripToInputDt(t.startTime) || (String(t.date || '').slice(0, 10) + 'T00:00');
+      const day = pickup.slice(0, 10);
+      const retInput = tripToInputDt(t.endTime) || (day + 'T23:59');
+      const dispType = (typeof computeDispatchType === 'function') ? computeDispatchType(pickup, retInput) : '단기';
+      const mgr = (state.managers || []).find(function (m) { return m && m.siteId === siteId; }) || (state.managers || [])[0] || {};
+
+      const item = {
+        id: 'disp_' + Date.now(),
+        requestDate: String(t.date || day).slice(0, 10),
+        siteId: siteId,
+        siteName: site.name || t.siteName || '',
+        vehicleId: t.vehicleId,
+        vehicleLabel: (car.model || t.plate || '차량') + (car.plate || t.plate ? ' (' + (car.plate || t.plate) + ')' : ''),
+        requester: t.driver || '운행자',
+        dept: t.dept || '',
+        passengers: t.driver || '',
+        pickup: pickup,
+        returnAt: retInput,
+        purpose: t.purpose || t.destination || '업무 운행',
+        destination: t.destination || '',
+        manager: mgr.name || '관리자',
+        dispType: dispType,
+        approvalTrack: dispType === '장기' ? '상위 팀장 승인' : '공장 담당자 승인',
+        status: t.status === 'completed' ? 'returned' : 'in_use',
+        returned: t.status === 'completed' ? 'Y' : 'N',
+        returnedAt: t.endTime || '',
+        remark: '출발등록 기록에서 관리자 생성 (운행 ' + t.id + ')',
+        sourceTripId: t.id,
+        createdByAdmin: true,
+        agreedTerms: false,
+        agreedTermsVersion: '',
+        agreedAt: '',
+        agreedBy: t.driver || ''
+      };
+      state.dispatches.unshift(item);
+      t.linkedDispatchId = item.id;
+      t.noDispatchAck = false;
+      if (t.status === 'in_use') {
+        const v = (state.vehicles || []).find(function (x) { return x && x.id === t.vehicleId; });
+        if (v) { v.status = 'in_use'; v.activeTripId = t.id; }
+      }
+      try { saveState(); } catch (e) {}
+      try { renderAll(); } catch (e) {}
+      showToast('배차를 생성했습니다 · ' + (item.vehicleLabel || '') + ' · ' + fmtShortDt(item.pickup) + '~' + fmtShortDt(item.returnAt), 'success');
+    };
+    /* ===== 미연결 운행 관리 끝 ===== */
+
     function renderAdminTab() {
       const gate = byId('admin-gate-box');
       const consoleBox = byId('admin-console-box');
@@ -4433,7 +5163,7 @@
       gate?.classList.add('hidden');
       consoleBox?.classList.remove('hidden');
 
-      const subs = ['dispatches', 'fleet', 'managers', 'records', 'form2026'];
+      const subs = ['dispatches', 'unlinked', 'fleet', 'managers', 'records', 'form2026'];
       subs.forEach(s => {
         const panel = byId(`admin-sub-${s}`);
         const btn = byId(`subtab-btn-${s}`);
@@ -4444,6 +5174,8 @@
             : 'px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 transition';
         }
       });
+
+      try { renderUnlinkedTrips(); } catch (e) {}
 
       const admDispTbody = byId('admin-dispatch-tbody');
       if (admDispTbody) {
@@ -4786,42 +5518,78 @@
       return order.map(function (k) { return map.get(k); });
     }
     async function cloudPush(force) {
-      if (!cloudOn) return false;
-      if (applyingRemote) return false;
+      if (!cloudOn || applyingRemote) return false;
       var tbl = cloudCfg.table || 'dispatch_state';
       var payload = JSON.stringify(state);
       if (!force && payload === lastPushHash) return true;
-      var bodyObj = { data: Object.assign({}, state, { __cloudCfg: cloudCfg }), updated_at: new Date().toISOString() };
+      var __iso = new Date().toISOString();
+      var bodyObj = { data: Object.assign({}, state, { __cloudCfg: cloudCfg }), updated_at: __iso };
       var H = { 'apikey': cloudCfg.key, 'Authorization': 'Bearer ' + cloudCfg.key, 'Content-Type': 'application/json' };
       var r1 = await fetch(cloudCfg.url + '/rest/v1/' + tbl + '?id=eq.main', {
-        method: 'PATCH',
-        headers: Object.assign({}, H, { 'Prefer': 'return=representation' }),
-        body: JSON.stringify(bodyObj)
+        method: 'PATCH', headers: Object.assign({}, H, { 'Prefer': 'return=representation' }), body: JSON.stringify(bodyObj)
       });
       var t1 = await r1.text();
       if (!r1.ok) throw new Error('업로드 실패 HTTP ' + r1.status + ' ' + t1.slice(0, 80));
       var rows = [];
       try { rows = JSON.parse(t1) || []; } catch (e) { rows = []; }
-      if (Array.isArray(rows) && rows.length > 0) { lastPushHash = payload; cloudBadgeOk(); return true; }
-      var r2 = await fetch(cloudCfg.url + '/rest/v1/' + tbl, {
-        method: 'POST',
-        headers: Object.assign({}, H, { 'Prefer': 'return=representation,resolution=merge-duplicates' }),
-        body: JSON.stringify([Object.assign({ id: 'main' }, bodyObj)])
-      });
-      var t2 = await r2.text();
-      if (!r2.ok) throw new Error('업로드 실패 HTTP ' + r2.status + ' ' + t2.slice(0, 80));
-      var rows2 = [];
-      try { rows2 = JSON.parse(t2) || []; } catch (e) { rows2 = []; }
-      if (!Array.isArray(rows2) || rows2.length === 0) throw new Error('업로드가 반영되지 않았습니다 — Supabase 쓰기(RLS) 정책 확인 필요');
-      lastPushHash = payload; cloudBadgeOk(); return true;
+      if (!(Array.isArray(rows) && rows.length > 0)) {
+        var r2 = await fetch(cloudCfg.url + '/rest/v1/' + tbl, {
+          method: 'POST', headers: Object.assign({}, H, { 'Prefer': 'return=representation,resolution=merge-duplicates' }),
+          body: JSON.stringify([Object.assign({ id: 'main' }, bodyObj)])
+        });
+        var t2 = await r2.text();
+        if (!r2.ok) throw new Error('업로드 실패 HTTP ' + r2.status + ' ' + t2.slice(0, 80));
+        var rows2 = [];
+        try { rows2 = JSON.parse(t2) || []; } catch (e) { rows2 = []; }
+        if (!Array.isArray(rows2) || rows2.length === 0) throw new Error('업로드가 반영되지 않았습니다 - Supabase 쓰기(RLS) 정책 확인 필요');
+      }
+      lastPushHash = payload;
+      /* 내가 올린 시각을 스탬프로 기억 - 다음 tick 이 내 글을 '변경'으로 오인해 불필요하게 재렌더(포커스 손실)하는 것 방지 */
+      var __ms = Date.parse(__iso) || 0;
+      if (__ms > lastRemoteStampMs) lastRemoteStampMs = __ms;
+      lastSyncAt = Date.now();
+      try { updateSyncBadge('ok'); } catch (e) {}
+      cloudBadgeOk();
+      return true;
     }
-    async function cloudPull(apply) {
+    async function cloudPull(apply, force) {
       if (!cloudOn) return false;
-      var rows = await cloudApi('/rest/v1/' + (cloudCfg.table || 'dispatch_state') + '?id=eq.main&select=data,updated_at');
+      var tbl = cloudCfg.table || 'dispatch_state';
+      /* 1) 스탬프(수백 바이트)만 먼저 확인 - 바뀐 게 없으면 본문을 받지 않는다 */
+      var stampRows = await cloudApi('/rest/v1/' + tbl + '?id=eq.main&select=updated_at');
+      if (!stampRows || !stampRows.length) return false;
+      var stampMs = Date.parse(stampRows[0].updated_at || '') || 0;
+      if (!force && !window.__COLD_START__ && stampMs > 0 && stampMs === lastRemoteStampMs) {
+        lastSyncAt = Date.now();
+        try { updateSyncBadge('idle'); } catch (e) {}
+        return false;
+      }
+      /* 2) 실제 변경이 있을 때만 본문 수신 */
+      var rows = await cloudApi('/rest/v1/' + tbl + '?id=eq.main&select=data,updated_at');
       if (rows && rows.length && rows[0].data) {
+        var __before = window.__COLD_START__ ? null : snapshotForNotify();
         if (apply) applyingRemote = true;
-        try { await mergeRemote(rows[0].data); } finally { applyingRemote = false; }
-        if (apply) { cloudSaveLocal(); try { renderAll(); } catch (e) {} cloudBadgeOk(); }
+        try {
+          if (window.__COLD_START__) {
+            /* 최초 접속: 로컬 샘플 대장 대신 클라우드 대장으로 시작 (중복 생성 방지) */
+            replaceFromRemote(rows[0].data);
+            window.__COLD_START__ = false;
+          } else {
+            await mergeRemote(rows[0].data);
+          }
+        } finally { applyingRemote = false; }
+        var __rms = Date.parse(rows[0].updated_at || '') || stampMs;
+        if (__rms > lastRemoteStampMs) lastRemoteStampMs = __rms;
+        if (apply) {
+          /* 입력 중이어도 끊기지 않도록 포커스/커서/스크롤 보존 */
+          preserveUI(function () { renderAll(); });
+          cloudSaveLocal();
+          try { saveState(); } catch (e) {}
+          try { notifyRemoteChanges(__before); } catch (e) {}
+        }
+        lastSyncAt = Date.now();
+        try { updateSyncBadge('ok'); } catch (e) {}
+        cloudBadgeOk();
         return true;
       }
       return false;
@@ -4867,10 +5635,7 @@
       }
       cloudBadgeOk();
       if (cloudTimer) clearInterval(cloudTimer);
-      cloudTimer = setInterval(async function () {
-        try { await cloudPull(true); await cloudPush(false); }
-        catch (e) { cloudOn = false; if (cloudTimer) clearInterval(cloudTimer); cloudTimer = null; autoReconnect(); }
-      }, 7000);
+      cloudTimer = setInterval(syncTick, syncIntervalMs());
     }
     window.forcePush = async function () {
       try {
@@ -4882,7 +5647,7 @@
     window.forcePull = async function () {
       try {
         if (!cloudCfg.url || !cloudCfg.key) { showToast('먼저 클라우드 연결을 완료해 주세요.', 'warning'); return; }
-        cloudOn = true; await cloudPull(true); saveState();
+        cloudOn = true; await cloudPull(true, true); saveState();
         await cloudPush(true).catch(function () {});
         try { renderAll(); } catch (e) {}
         showToast('클라우드에서 받았습니다 · 차량 ' + state.vehicles.length + '대', 'success');
@@ -5687,6 +6452,8 @@
       else window.addEventListener('DOMContentLoaded', function () { setTimeout(autoStart, 60); });
     })();
   </script>
+<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>
+<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>
 <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>
 <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>
 </body>
