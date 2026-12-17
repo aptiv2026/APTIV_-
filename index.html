@@ -2677,7 +2677,7 @@
       const inp = byId('pw-modal-input');
       const entered = inp ? inp.value.trim() : '';
       if (pwMode === 'leader') {
-        if (entered === (state.leaderPassword || '5678')) {
+        if (entered === (state.leaderPassword || '5678') || entered === (state.adminPassword || '1234')) {
           state.isLeader = true;
           saveState();
           closeModal('pw-modal');
@@ -2685,7 +2685,7 @@
           renderAll();
           maybeShowPendingNotify();
         } else {
-          showToast('팀장 비밀번호가 일치하지 않습니다. (기본: 5678)', 'error');
+          showToast('팀장 비밀번호가 일치하지 않습니다.', 'error');
         }
         return;
       }
@@ -6298,7 +6298,7 @@
         var form = document.querySelector('#pw-modal form');
         var p = form ? form.querySelector('p') : null;
         if (p) p.innerHTML = window.__pwMode === 'leader'
-          ? '팀장 비밀번호를 입력하세요. (기본: <strong>5678</strong>)<br><span class="text-[11px]">· 통합 관리자 비밀번호로도 승인할 수 있습니다.</span>'
+          ? '팀장 비밀번호를 입력하세요.<br><span class="text-[11px]">· 관리자 비밀번호와 동일한 비밀번호로 접속할 수 있습니다.</span>'
           : '관리자 비밀번호를 입력하세요. (기본: <strong>1234</strong>)';
         var sb = form ? form.querySelector('button[type="submit"]') : null;
         if (sb) sb.textContent = window.__pwMode === 'leader' ? '팀장 접속' : '관리자 접속';
@@ -6323,7 +6323,7 @@
             R();
             try { maybeShowPendingNotify(); } catch (err) { }
           } else {
-            T('팀장 비밀번호가 일치하지 않습니다. (기본: 5678)', 'error');
+            T('비밀번호가 일치하지 않습니다.', 'error');
           }
           return;
         }
