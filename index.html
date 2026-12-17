@@ -4785,6 +4785,22 @@
     };
 
     function renderQrLogTab() {
+      /* [FIX] 신청자 전용: 로그아웃·차량 재선택 없이도 본인 배차(승인 완료/대기) 차량이
+         탑승·운행일지 탭에 바로 반영되도록, 렌더 직전에 본인 배차 차량을 자동으로 가리킴 */
+      if (!state.isAdmin && !state.isLeader && typeof currentUser !== 'undefined' && currentUser) {
+        const myName = String(currentUser.name || '');
+        const myEmp = String(currentUser.empNo || '');
+        const myLive = (state.dispatches || []).filter(d => d && d.returned === 'N'
+          && d.status !== 'rejected' && d.status !== 'returned' && d.status !== 'cancelled'
+          && ((myEmp && String(d.empNo || '') === myEmp) || (myName && String(d.requester || '') === myName)));
+        /* 승인·운행중 건을 최우선으로, 없으면 가장 최근 신청한 대기 건 */
+        const mine = myLive.find(d => d.status === 'approved' || d.status === 'in_use')
+          || myLive.filter(d => !d.status || d.status === 'pending')
+            .sort((a, b) => (parseDateMs(b.pickup) || 0) - (parseDateMs(a.pickup) || 0))[0];
+        if (mine && mine.vehicleId && state.vehicles.some(v => v.id === mine.vehicleId)) {
+          state.selectedVehicleId = mine.vehicleId;
+        }
+      }
       const car = state.vehicles.find(v => v.id === state.selectedVehicleId) || state.vehicles[0];
       if (!car) return;
 
