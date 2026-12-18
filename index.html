@@ -3401,6 +3401,55 @@
       if (cb) { try { cb.focus({ preventScroll: true }); } catch (e) {} }
     };
 
+    /* ===== PERSON-CONFLICT v1 (2026-12-18) : 동일 인원 시간 겹침 검사 =====
+       같은 사람이 같은 날 다른 차량을 신청하는 것은 운행 시간이 겹치지 않으면 허용하고,
+       대기·승인·운행중 건과 수령~반납 시간이 겹치면 차단한다. (반려·취소·반납 건은 제외) */
+    function personKey(s) { return String(s || '').replace(/\s+/g, '').toLowerCase(); }
+    function isPersonActive(d) {
+      return d && d.returned !== 'Y' && d.status !== 'rejected' && d.status !== 'cancelled' && d.status !== 'returned';
+    }
+    window.getPersonConflicts = function (requester, empNo, pTs, rTs, excludeId) {
+      if (!Number.isFinite(pTs) || !Number.isFinite(rTs) || rTs <= pTs) return [];
+      const key = personKey(requester);
+      if (!key && !empNo) return [];
+      return (state.dispatches || []).filter(function (d) {
+        if (!isPersonActive(d)) return false;
+        if (excludeId && d.id === excludeId) return false;
+        const same = (empNo && d.empNo && String(d.empNo) === String(empNo))
+          || (key && personKey(d.requester) === key);
+        if (!same) return false;
+        const ps = parseDateMs(d.pickup), rs = parseDateMs(d.returnAt);
+        if (!Number.isFinite(ps) || !Number.isFinite(rs)) return false;
+        return pTs < rs && ps < rTs;   /* 끝난 직후 출발(등차)은 겹침 아님 */
+      });
+    };
+
+    /* ===== PERSON-VALIDATE v1 (2026-12-18) : 성명·사번·탑승자 입력 검증 =====
+       - 사번: 숫자 6자리(예: 240602)
+       - 성명: 한글 2~4자 — 외자 2자(김건), 3자(김용문), 복성 4자(독고은석) 모두 인정
+       - 직급 접미사(수석·팀장 등)는 붙어 있어도 인정 ("임창훈 수석")
+       - 탑승자: 쉼표(,)·가운뎃점(·)·슬래시(/)로 구분한 성명 목록 + "외 N명" 표기 허용 */
+    var PV_RANK_WORDS = ['수석','팀장','부장','차장','과장','대리','사원','주임','책임','전문','매니저','반장','기장','감사','실장','이사'];
+    function pvBaseName(s) {
+      var parts = String(s || '').trim().split(/\s+/);
+      if (parts.length > 1 && PV_RANK_WORDS.indexOf(parts[parts.length - 1]) >= 0) parts.pop();
+      return parts.join('');
+    }
+    function isValidEmpNo(s) { return /^[0-9]{6}$/.test(String(s || '').trim()); }
+    function isValidPersonName(s) { return /^[가-힣]{2,4}$/.test(pvBaseName(s)); }
+    function validatePassengersList(s) {
+      var raw = String(s || '').trim();
+      if (!raw) return '탑승자를 입력해 주세요.';
+      var tokens = raw.split(/[,\u00B7\/]+/).map(function (t) { return t.trim(); }).filter(Boolean);
+      for (var i = 0; i < tokens.length; i++) {
+        var t = tokens[i];
+        if (/^(외\s*)?\d+명$/.test(t)) continue;
+        if (isValidPersonName(t)) continue;
+        return '탑승자 "' + t + '"은(는) 인정되지 않습니다. 한글 2~4자 성명만 입력 가능합니다. (예: 김민수, 이지훈 / 외 2명)';
+      }
+      return '';
+    }
+
     window.submitDispatchForm = async function(e) {
       if (e) e.preventDefault();
       const agreeBox = byId('disp-terms-agree');
@@ -3439,6 +3488,15 @@
         showToast('반납일/시간은 수령일/시간 이후여야 합니다.', 'error');
         return;
       }
+
+      /* [PERSON-VALIDATE] 신청자·탑승자 성명 검증 — 이상한 입력은 저장 차단 */
+      const __pvReq = (byId('disp-requester')?.value || '').trim();
+      if (__pvReq && !isValidPersonName(__pvReq)) {
+        showToast('신청자 성명 "' + __pvReq + '"은(는) 인정되지 않습니다. 한글 2~4자 성명으로 입력해 주세요.', 'error');
+        return;
+      }
+      const __pvPassErr = validatePassengersList(byId('disp-passengers')?.value || '');
+      if (__pvPassErr) { showToast(__pvPassErr, 'error'); return; }
       // 클라우드 동기화 중이면 신청 직전 최신 대장을 받아와 중복 검사 정확도를 높임
       if (cloudOn && typeof cloudPull === 'function') { try { await cloudPull(false); } catch (_) {} }
 
@@ -3463,6 +3521,30 @@
       }
       if (conflict) {
         showToast(`일정 안내: ${conflict.label}. 관리자 확인 후 승인해 주세요.`, 'warning');
+      }
+
+      /* [PERSON-CONFLICT] 동일 인원 시간 겹침 검사 — 같은 날이라도 시간이 겹치지 않으면
+         다른 차량 다중 배차를 허용하고, 겹치면(대기·승인·운행중 포함) 차단한다. */
+      const __pcName = (byId('disp-requester')?.value || '').trim();
+      const __pcEmpNo = (typeof currentUser !== 'undefined' && currentUser ? currentUser.empNo : '') || '';
+      const __pcHits = getPersonConflicts(__pcName, __pcEmpNo, pTs, rTs, null);
+      if (__pcHits.length) {
+        const __stKo = { pending: '승인대기', approved: '승인', in_use: '운행중' };
+        const __c = __pcHits[0];
+        const __cRange = fmtShortDt(__c.pickup) + ' ~ ' + fmtShortDt(__c.returnAt);
+        if (!state.isAdmin) {
+          showToast('중복 신청 불가: ' + __pcName + '님은 ' + __cRange + '에 ' + (__c.vehicleLabel || '') + ' 배차(' + (__stKo[__c.status] || '진행중') + ')가 있습니다. 기존 건을 취소하거나 시간을 조정해 주세요.', 'error');
+          try {
+            showBlockModal(
+              '배차 신청이 접수되지 않았습니다',
+              '<b>' + __pcName + '</b>님은 <b>' + __cRange + '</b>에 <b>' + (__c.vehicleLabel || '') + '</b> 배차(' + (__stKo[__c.status] || '진행중') + ')가 있습니다.<br>'
+                + '같은 날이라도 시간이 겹치지 않으면 다른 차량 신청이 가능합니다. <b>운행 시간을 조정</b>하거나 기존 배차를 취소 처리한 뒤 다시 신청해 주세요.',
+              {}
+            );
+          } catch (e) {}
+          return;
+        }
+        showToast('일정 안내: ' + __pcName + '님의 다른 차량 배차(' + __cRange + ')와 시간이 겹칩니다. 관리자 확인이 필요합니다.', 'warning');
       }
 
       const item = {
@@ -4739,6 +4821,13 @@
           : d.status === 'cancelled'
           ? `<span class="px-1.5 py-0.5 rounded bg-slate-300 text-slate-700 font-extrabold text-[10px]">취소됨</span>`
           : '';
+        /* [PERSON-CONFLICT] 대장 목록에서도 동일 인원 시간 겹침 건에 충돌 배지 표시 */
+        const __dPs = parseDateMs(d.pickup), __dRs = parseDateMs(d.returnAt);
+        const __pcHits = (Number.isFinite(__dPs) && Number.isFinite(__dRs))
+          ? getPersonConflicts(d.requester, d.empNo, __dPs, __dRs, d.id) : [];
+        const pcBadge = __pcHits.length
+          ? `<span class="px-1.5 py-0.5 rounded bg-rose-600 text-white font-extrabold text-[10px]" title="${__pcHits[0].vehicleLabel || ''} ${fmtShortDt(__pcHits[0].pickup)}~와 시간 겹침">⚠ 시간중복</span>`
+          : '';
         const isMine = typeof currentUser !== 'undefined' && currentUser &&
           (String(d.empNo || '') === String(currentUser.empNo) || String(d.requester || '') === String(currentUser.name));
         let myCancelBtn = '';
@@ -4767,7 +4856,7 @@
             </td>
             <td class="py-2.5 px-2.5 font-semibold text-slate-800">${d.purpose || '-'}</td>
             <td class="py-2.5 px-2.5 font-semibold text-slate-800 whitespace-nowrap">${d.destination || '-'}</td>
-            <td class="py-2.5 px-2.5 text-center whitespace-nowrap">${typeBadge}${statusBadge}</td>
+            <td class="py-2.5 px-2.5 text-center whitespace-nowrap">${typeBadge}${statusBadge}${pcBadge}</td>
             <td class="py-2.5 px-2.5 whitespace-nowrap font-bold text-slate-700">${d.manager}</td>
             <td class="py-2.5 px-2.5 text-center whitespace-nowrap">${retBadge}</td>
             <td class="py-2.5 px-2.5">
@@ -5871,8 +5960,21 @@
       window.autofillDepartureFromDispatch = function () {
         const car = state.vehicles.find(function (v) { return v.id === state.selectedVehicleId; });
         if (!car) return;
-        const appr = approvedOf(car.id);
+        /* 여러 승인 건 중 현재 시각이 운행 구간에 포함되는 건을 최우선 선택,
+           없으면 수령 시각이 지금에 가장 가까운 건을 고른다 (같은 사람이 같은 날
+           여러 차량 배차를 승인받은 경우 불러오기 충돌 방지) */
+        const apprAll = liveList(car.id).filter(isApproved);
         const pend = pendingOf(car.id);
+        const now = Date.now();
+        const covering = apprAll.filter(function (d) {
+          const ps = parseDateMs(d.pickup), rs = parseDateMs(d.returnAt);
+          return Number.isFinite(ps) && Number.isFinite(rs) && ps <= now && now <= rs;
+        });
+        const byNear = apprAll.slice().sort(function (a, b) {
+          const pa = parseDateMs(a.pickup) || 0, pb = parseDateMs(b.pickup) || 0;
+          return Math.abs(pa - now) - Math.abs(pb - now);
+        });
+        const appr = covering[0] || byNear[0] || null;
         if (!isStaff() && !appr && pend) {
           showToast('승인 대기 중인 배차입니다. 관리자 승인(' + (pend.approvalTrack || '담당자 승인') + ') 후 불러올 수 있습니다.', 'error');
           window.dispatchApprovalGate();
@@ -5880,6 +5982,15 @@
         }
         const target = isStaff() ? (appr || pend) : appr;
         if (!target) { showToast('불러올 승인된 배차가 없습니다.', 'warning'); return; }
+        /* 불러온 건이 동일 인원의 다른 배차와 시간 겹침이면 경고 (대장에 남아 있는 충돌 건 방어) */
+        try {
+          const tPs = parseDateMs(target.pickup), tRs = parseDateMs(target.returnAt);
+          const hits = (typeof getPersonConflicts === 'function')
+            ? getPersonConflicts(target.requester, target.empNo, tPs, tRs, target.id) : [];
+          if (hits.length) {
+            showToast('⚠ 시간 중복: ' + (target.requester || '') + '님의 다른 배차(' + (hits[0].vehicleLabel || '') + ' ' + String(hits[0].pickup || '').replace('T', ' ').slice(5, 16) + '~)와 겹칩니다. 담당자 확인이 필요합니다.', 'error');
+          }
+        } catch (e2) {}
         if (byId('dep-driver')) byId('dep-driver').value = target.requester;
         if (byId('dep-dept')) { byId('dep-dept').value = target.dept || ''; setDepDeptLocked(!!target.dept); }
         if (byId('dep-destination')) byId('dep-destination').value = target.destination || target.purpose || '';
@@ -5920,6 +6031,26 @@
       console.log('[APPROVAL-GATE v2] 적용됨 — 승인 전 배차불러오기/출발등록 완전 차단');
     })();
     /* ===== APPROVAL-GATE v2 끝 ===== */
+
+    /* ===== PERSON-VALIDATE-GATE : 출발 등록 시 운전자 성명 검증 (2026-12-18) ===== */
+    (function () {
+      var ORIG_DEP = window.submitDepartureLog;
+      window.submitDepartureLog = function (e) {
+        try {
+          var drv = (byId('dep-driver') && byId('dep-driver').value || '').trim();
+          if (drv && !isValidPersonName(drv)) {
+            /* 배차 대장에 이미 등록된 성명(예: 기존 영문 이름 이력)은 자동 불러오기 건이므로 통과 */
+            var known = (state.dispatches || []).some(function (d) { return String(d.requester || '') === drv; });
+            if (!known) {
+              if (e) e.preventDefault();
+              showToast('출발 등록 불가: 운전자 성명 "' + drv + '"은(는) 인정되지 않습니다. 한글 2~4자 성명(외자 2자 가능)으로 입력해 주세요.', 'error');
+              return;
+            }
+          }
+        } catch (err) {}
+        return ORIG_DEP.apply(this, arguments);
+      };
+    })();
 
     /* ===== ADMIN-APPROVE-UI v1 (2026-11-30) : 승인 대기 전용 목록 + 맨 위 정렬 ===== */
     (function () {
@@ -6107,8 +6238,8 @@
       var siteId = (byId('gate-site') && byId('gate-site').value) || '';
       var err = byId('gate-err');
       function fail(m) { if (err) { err.textContent = m; err.classList.remove('hidden'); } }
-      if (name.length < 2) return fail('성명을 2자 이상 입력해 주세요.');
-      if (!/^[0-9A-Za-z-]{3,}$/.test(emp)) return fail('사번을 3자 이상(숫자/영문) 입력해 주세요.');
+      if (!isValidPersonName(name)) return fail('성명은 한글 2~4자로 입력해 주세요. (외자 2자 가능 · 예: 김건, 김용문, 독고은석)');
+      if (!isValidEmpNo(emp)) return fail('사번은 숫자 6자리로 입력해 주세요. (예: 240602)');
       ensureLogState();
       currentUser = { name: name, empNo: emp, siteId: siteId, deviceId: deviceId(), at: new Date().toISOString() };
       try { localStorage.setItem(USER_KEY, JSON.stringify(currentUser)); } catch (e) {}
@@ -6499,5 +6630,293 @@
 <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>
 <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>
 <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"4edd5f8ec12a48cfa682ab8261b80a79","spa":2}' crossorigin="anonymous"></script>
+<!-- ===== [추가 모듈] QR 차량/기사 인증 + 운행시각 자동연동·법정시간 체크 (기존 기능 미수정) ===== -->
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  /* 법정 휴게시간 기준 (화물자동차 운수사업법 휴게시간 기준, 2021 개정)
+     - 휴게 없이 2시간 연속운전 → 15분 이상 휴식 필요 (알림)
+     - 4시간 연속운전 → 30분 이상 휴식 (강한 경고) */
+  var LIMIT_2H = 2 * 3600 * 1000;
+  var LIMIT_4H = 4 * 3600 * 1000;
+
+  function byId(id) { return document.getElementById(id); }
+  function norm(s) { return (s || '').toString().replace(/\s+/g, '').toUpperCase(); }
+  function pad(n) { return String(n).padStart(2, '0'); }
+  function hm(d) { return pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+
+  function getCar() {
+    try { return (state.vehicles || []).find(function (v) { return v.id === state.selectedVehicleId; }) || null; } catch (e) { return null; }
+  }
+  function getActiveTrip(car) {
+    try { return car ? (state.trips || []).find(function (t) { return t.id === car.activeTripId; }) || null : null; } catch (e) { return null; }
+  }
+  function toast(msg, kind) {
+    try { showToast(msg, kind || 'info'); } catch (e) { console.log('[QR모듈]', msg); }
+  }
+
+  /* ---------------- 1) QR 인증 모달 ---------------- */
+  var modal = document.createElement('div');
+  modal.id = 'qr-auth-dim';
+  modal.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(15,23,42,.72);display:none;align-items:center;justify-content:center;padding:16px;backdrop-filter:blur(2px)';
+  modal.innerHTML =
+    '<div style="background:#fff;border-radius:20px;max-width:400px;width:100%;padding:22px 24px;font-family:inherit;box-shadow:0 20px 50px rgba(0,0,0,.35)" role="dialog" aria-modal="true">' +
+      '<div style="display:flex;align-items:center;gap:10px;border-bottom:2px solid #e2e8f0;padding-bottom:12px">' +
+        '<span id="qr-auth-icon" style="width:36px;height:36px;border-radius:10px;background:#0f2b4c;color:#fff;display:flex;align-items:center;justify-content:center;font-size:15px">▦</span>' +
+        '<div style="flex:1">' +
+          '<div id="qr-auth-title" style="font-size:16px;font-weight:900;color:#0f172a">QR 차량/기사 인증</div>' +
+          '<div id="qr-auth-sub" style="font-size:11.5px;color:#64748b;font-weight:600">시스템 배차와 실물 인수인계 일치 확인</div>' +
+        '</div>' +
+      '</div>' +
+      '<div id="qr-auth-veh" style="margin:12px 0 8px;padding:10px 14px;border-radius:12px;background:#f1f5f9;font-weight:800;font-size:14px;color:#0f2b4c"></div>' +
+      '<div style="position:relative;border:2px solid #cbd5e1;border-radius:14px;overflow:hidden;background:#0f172a;aspect-ratio:4/3">' +
+        '<video id="qr-auth-video" playsinline style="width:100%;height:100%;object-fit:cover;display:block"></video>' +
+        '<canvas id="qr-auth-canvas" style="display:none"></canvas>' +
+        '<div id="qr-auth-idle" style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#94a3b8;font-weight:800;font-size:13px;gap:6px">' +
+          '<div style="font-size:34px">🚚</div><div id="qr-auth-idle-msg">차량에 부착된 QR 코드를 스캔하세요</div>' +
+        '</div>' +
+        '<div id="qr-auth-scanline" style="position:absolute;left:10px;right:10px;top:50%;height:3px;background:#f59e0b;border-radius:2px;box-shadow:0 0 12px #f59e0b;opacity:0"></div>' +
+      '</div>' +
+      '<div id="qr-auth-qrprev" style="display:none;margin-top:10px;text-align:center;background:#f8fafc;border:1px dashed #cbd5e1;border-radius:12px;padding:10px">' +
+        '<div style="font-size:11px;font-weight:800;color:#475569;margin-bottom:6px">이 차량 인증 QR (스티커 인쇄용 미리보기)</div>' +
+        '<canvas id="qr-auth-qrcanvas"></canvas>' +
+        '<div id="qr-auth-qrpayload" style="font-size:10px;color:#94a3b8;font-weight:700;margin-top:4px;font-family:monospace"></div>' +
+      '</div>' +
+      '<div style="display:grid;gap:8px;margin-top:14px">' +
+        '<button id="qr-auth-cam" type="button" style="width:100%;padding:13px;border:0;border-radius:12px;background:#0f2b4c;color:#fff;font-weight:900;font-size:14px;cursor:pointer">📷 카메라 QR 스캔 시작</button>' +
+        '<button id="qr-auth-sim" type="button" style="width:100%;padding:11px;border:2px solid #f59e0b;border-radius:12px;background:#fffbeb;color:#92400e;font-weight:900;font-size:13px;cursor:pointer">⚡ 스캔 시뮬레이션 (데모용 — 이 차량 QR 인증 처리)</button>' +
+        '<button id="qr-auth-cancel" type="button" style="width:100%;padding:10px;border:0;border-radius:12px;background:#f1f5f9;color:#475569;font-weight:800;font-size:13px;cursor:pointer">취소</button>' +
+      '</div>' +
+    '</div>';
+  document.body.appendChild(modal);
+
+  var camStream = null, rafId = null, pending = null; // pending = {mode, cb}
+
+  function payloadFor(car) {
+    return 'APTIV|' + (car ? car.plate : '') + '|' + (car ? (car.id || '') : '');
+  }
+
+  function openAuth(mode, cb) {
+    var car = getCar();
+    if (!car) { toast('먼저 차량 카드를 선택해 주세요.', 'warning'); return; }
+    pending = { mode: mode, cb: cb };
+    byId('qr-auth-title').textContent = mode === 'depart' ? '🚩 배차(출발) QR 인증' : '🏁 복차(운행마감) QR 인증';
+    byId('qr-auth-sub').textContent = mode === 'depart'
+      ? '시스템 배차와 실물 차량 인수 일치를 확인합니다'
+      : '실물 차량 반납(인계) 일치를 확인합니다';
+    byId('qr-auth-veh').textContent = '🚚 ' + car.plate + ' · ' + (car.siteName || '');
+    byId('qr-auth-idle-msg').textContent = '차량 [' + car.plate + ']에 부착된 QR을 스캔하세요';
+    modal.style.display = 'flex';
+    // 스티커 인쇄용 QR 미리보기 (이 차량의 인증 QR)
+    try {
+      if (window.QRCode) {
+        QRCode.toCanvas(byId('qr-auth-qrcanvas'), payloadFor(car), { width: 150, margin: 1 }, function () {});
+        byId('qr-auth-qrpayload').textContent = payloadFor(car);
+        byId('qr-auth-qrprev').style.display = 'block';
+      }
+    } catch (e) {}
+    stopCam();
+  }
+
+  function closeAuth() {
+    modal.style.display = 'none';
+    pending = null;
+    stopCam();
+  }
+
+  function stopCam() {
+    if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+    if (camStream) { camStream.getTracks().forEach(function (t) { t.stop(); }); camStream = null; }
+    byId('qr-auth-scanline').style.opacity = '0';
+    byId('qr-auth-cam').textContent = '📷 카메라 QR 스캔 시작';
+  }
+
+  function authSuccess(scannedText) {
+    var car = getCar();
+    if (!car || !pending) return;
+    var scanned = norm(scannedText);
+    var expect = norm(car.plate);
+    if (scanned.indexOf(expect) === -1) {
+      toast('❌ QR 불일치: 스캔한 QR이 현재 차량 [' + car.plate + ']과 다릅니다. 허위 배차 방지를 위해 올바른 차량 QR을 스캔해 주세요.', 'error');
+      return;
+    }
+    var mode = pending.mode, cb = pending.cb;
+    var stamp = new Date();
+    closeAuth();
+    toast('✅ QR 인증 완료 — [' + car.plate + '] ' + (mode === 'depart' ? '출발(배차)' : '복차(마감)') + ' ' + hm(stamp) + ' 확인', 'success');
+    cb(stamp);
+  }
+
+  function startCam() {
+    var video = byId('qr-auth-video');
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      toast('이 브라우저에서는 카메라 사용이 불가합니다. 스캔 시뮬레이션을 이용해 주세요.', 'warning');
+      return;
+    }
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }).then(function (stream) {
+      camStream = stream;
+      video.srcObject = stream;
+      video.setAttribute('playsinline', 'true');
+      video.play();
+      byId('qr-auth-idle').style.display = 'none';
+      byId('qr-auth-scanline').style.opacity = '1';
+      byId('qr-auth-cam').textContent = '📷 스캔 중... (QR을 화면에 비추세요)';
+      var canvas = byId('qr-auth-canvas');
+      var ctx = canvas.getContext('2d', { willReadFrequently: true });
+      function loop() {
+        if (!camStream) return;
+        if (video.readyState === video.HAVE_ENOUGH_DATA) {
+          canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          try {
+            var img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            var code = window.jsQR ? jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' }) : null;
+            if (code && code.data) { authSuccess(code.data); return; }
+          } catch (e) {}
+        }
+        rafId = requestAnimationFrame(loop);
+      }
+      loop();
+    }).catch(function (err) {
+      toast('카메라 접근이 거부되었습니다 (' + (err && err.name ? err.name : '오류') + '). 스캔 시뮬레이션을 이용해 주세요.', 'warning');
+    });
+  }
+
+  byId('qr-auth-cam').addEventListener('click', startCam);
+  byId('qr-auth-sim').addEventListener('click', function () {
+    var car = getCar();
+    if (car) authSuccess(payloadFor(car));
+  });
+  byId('qr-auth-cancel').addEventListener('click', closeAuth);
+  modal.addEventListener('click', function (e) { if (e.target === modal) closeAuth(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && modal.style.display === 'flex') closeAuth(); });
+
+  /* ---------------- 2) 출발(배차)·복차(마감) QR 게이팅 (기존 함수 래핑 — 로직 무변경) ---------------- */
+  var origDepart = window.submitDepartureLog;
+  var origArrive = window.submitArrivalLog;
+
+  window.submitDepartureLog = function (e) {
+    if (e) e.preventDefault();
+    openAuth('depart', function (stamp) {
+      origDepart(e); // 기존 출발 등록 로직 그대로 실행 (운행 시각 자동 기록)
+      try {
+        var car = getCar();
+        var trip = getActiveTrip(car);
+        if (trip) trip.qrAuthDepart = stamp.toISOString(); // 인증 시각 기록
+      } catch (err) {}
+    });
+  };
+
+  window.submitArrivalLog = function (e) {
+    if (e) e.preventDefault();
+    openAuth('arrive', function (stamp) {
+      try {
+        var car = getCar();
+        var trip = getActiveTrip(car);
+        if (trip) trip.qrAuthReturn = stamp.toISOString();
+      } catch (err) {}
+      origArrive(e); // 기존 운행 마감 로직 그대로 실행 (복차 시각 자동 기록 + 반납 Y 연동)
+    });
+  };
+
+  /* ---------------- 3) 운행시각 자동연동 표시 + 법정 연속운전시간 체크 ---------------- */
+  var timerPanel = document.createElement('div');
+  timerPanel.id = 'trip-time-panel';
+  timerPanel.style.cssText = 'display:none;margin-top:4px;background:#fff;border:2px solid #f59e0b;border-radius:14px;padding:12px 16px';
+  timerPanel.innerHTML =
+    '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px">' +
+      '<div style="font-size:12px;font-weight:900;color:#0f172a">⏱️ 운행시간 자동 연동 (법정 연속운전 체크)</div>' +
+      '<div style="font-size:11px;font-weight:700;color:#64748b">휴게 없이 2시간 연속운전 시 15분 · 4시간 시 30분 휴식 필요 (화물자동차 운수사업법 휴게시간 기준)</div>' +
+    '</div>' +
+    '<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:8px">' +
+      '<div style="font-family:ui-monospace,monospace;font-size:22px;font-weight:800;color:#0f2b4c" id="tt-elapsed">00:00:00</div>' +
+      '<div style="flex:1;min-width:160px;height:10px;border-radius:99px;background:#e2e8f0;overflow:hidden">' +
+        '<div id="tt-bar" style="height:100%;width:0%;background:#16a34a;transition:width .5s"></div>' +
+      '</div>' +
+      '<div id="tt-msg" style="font-size:12px;font-weight:800;color:#16a34a">연속운전 이내 — 정상</div>' +
+    '</div>';
+  document.body.appendChild(timerPanel);
+
+  function mountTimerPanel() {
+    try {
+      var panel = byId('qr-arrival-panel');
+      if (panel && timerPanel.parentElement !== panel) {
+        var ref = byId('qr-current-trip-box');
+        if (ref && ref.parentElement === panel) panel.insertBefore(timerPanel, ref.nextSibling);
+        else panel.appendChild(timerPanel);
+      }
+    } catch (e) {}
+  }
+
+  function parseStart(s) {
+    if (!s) return null;
+    var d = new Date(s.replace(' ', 'T'));
+    return isNaN(d.getTime()) ? null : d;
+  }
+
+  function elapsedMs(trip) {
+    var st = parseStart(trip.startTime);
+    if (!st) return 0;
+    return Date.now() - st.getTime();
+  }
+
+  function fmtHMS(ms) {
+    var s = Math.max(0, Math.floor(ms / 1000));
+    var h = Math.floor(s / 3600); s -= h * 3600;
+    var m = Math.floor(s / 60); s -= m * 60;
+    return pad(h) + ':' + pad(m) + ':' + pad(s);
+  }
+
+  // 실시간 표시 (1초)
+  setInterval(function () {
+    mountTimerPanel();
+    var car = getCar(), trip = getActiveTrip(car);
+    var arrPanel = byId('qr-arrival-panel');
+    if (!car || !trip || !arrPanel || arrPanel.classList.contains('hidden')) {
+      if (timerPanel) timerPanel.style.display = 'none';
+      return;
+    }
+    timerPanel.style.display = 'block';
+    var el = elapsedMs(trip);
+    byId('tt-elapsed').textContent = fmtHMS(el);
+    var bar = byId('tt-bar'), msg = byId('tt-msg');
+    if (el >= LIMIT_4H) {
+      bar.style.width = '100%'; bar.style.background = '#dc2626';
+      msg.style.color = '#dc2626';
+      msg.textContent = '⚠ 4시간 연속운전 초과 — 30분 휴식 필요 (법정기준 초과)';
+    } else if (el >= LIMIT_2H) {
+      bar.style.width = Math.round(el / LIMIT_4H * 100) + '%'; bar.style.background = '#f59e0b';
+      msg.style.color = '#b45309';
+      msg.textContent = '⚠ 2시간 연속운전 경과 — 15분 이상 휴식 권고';
+    } else {
+      bar.style.width = Math.round(el / LIMIT_4H * 100) + '%'; bar.style.background = '#16a34a';
+      msg.style.color = '#16a34a';
+      msg.textContent = '연속운전 ' + Math.floor((LIMIT_2H - el) / 60000) + '분 여유 — 정상';
+    }
+  }, 1000);
+
+  // 법정시간 초과 알림 (30초마다 전체 운행중 차량 점검, trip별 1회만)
+  setInterval(function () {
+    var trips;
+    try { trips = state.trips || []; } catch (e) { return; }
+    trips.forEach(function (t) {
+      if (t.status !== 'in_use' || !t.startTime) return;
+      var el = elapsedMs(t);
+      var label = t.plate ? '[' + t.plate + '] ' : '';
+      if (el >= LIMIT_4H && !t.restAlert4h) {
+        t.restAlert4h = true;
+        toast('🚨 ' + label + '4시간 연속운전 초과! 화물자동차 운수사업법 휴게시간 기준에 따라 즉시 30분 이상 휴식이 필요합니다. (운행 시작 ' + t.startTime.slice(11) + ')', 'error');
+      } else if (el >= LIMIT_2H && el < LIMIT_4H && !t.restAlert2h) {
+        t.restAlert2h = true;
+        toast('⚠ ' + label + '2시간 연속운전 경과 — 15분 이상 휴식이 필요합니다. (운행 시작 ' + t.startTime.slice(11) + ')', 'warning');
+      }
+    });
+  }, 30000);
+})();
+</script>
+
 </body>
 </html>
